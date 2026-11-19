@@ -84,7 +84,7 @@ extension TabBarVC {
         }
         
         NotificationCenter.default.addObserver(forName: .handleStarTapNotification, object: nil, queue: .main) { [weak self] _ in
-            let isGuest = (UserDefaults.standard.object(forKey: "isGuestUser") as? Bool) ?? false
+            let isGuest = (UserDefaults.standard.object(forKey: "isGuestUser") as? Bool) ?? true
             if isGuest {
                 self?.redirectToOriginalLogin()
             } else {

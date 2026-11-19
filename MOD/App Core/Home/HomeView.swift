@@ -302,20 +302,8 @@ struct HomeView: View {
             
             // Center: Star and Cart icons in the exact middle of the screen
             HStack(spacing: 18) {
-                // Star Button (Tapping opens AccountSheet / redirects to Login if guest)
-                Button(action: {
-                    if let onProfileTap = onProfileTap {
-                        onProfileTap()
-                    } else {
-                        AccountSheetManager.shared.handleStarTap()
-                    }
-                }) {
-                    Image(systemName: "star")
-                        .font(.system(size: 20, weight: .regular))
-                        .foregroundColor(Color("app_black"))
-                        .frame(width: 34, height: 34)
-                }
-                .buttonStyle(PlainButtonStyle())
+                // Profile / Star Button (Person icon when guest, Star icon when logged in)
+                TopProfileOrStarButton(action: onProfileTap, iconSize: 20)
                 
                 // Shopping Cart Button with Live Badge
                 TopCartButton(action: {

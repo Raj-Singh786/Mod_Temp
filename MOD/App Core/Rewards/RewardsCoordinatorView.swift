@@ -129,7 +129,7 @@ struct RewardsCoordinatorView: View {
                                 },
                                 onCartTap: onCartTap,
                                 onStarTap: {
-                                    // Star action
+                                    AccountSheetManager.shared.handleStarTap()
                                 }
                             )
                         } else if screenState == .allActivity {
@@ -142,7 +142,7 @@ struct RewardsCoordinatorView: View {
                                 },
                                 onCartTap: onCartTap,
                                 onStarTap: {
-                                    // Star action
+                                    AccountSheetManager.shared.handleStarTap()
                                 }
                             )
                         } else {
@@ -182,6 +182,7 @@ struct RewardsCoordinatorView: View {
                 onSuccess: { source, destination in
                     isGuest = false
                     UserDefaults.standard.set(false, forKey: "isGuestUser")
+                    NotificationCenter.default.post(name: .userLoggedInNotification, object: nil)
                     let hasEnrolled = UserDefaults.standard.bool(forKey: "hasCompletedEnrollment")
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                         if source == .join {
@@ -273,32 +274,8 @@ struct RewardsCoordinatorView: View {
             
             // Right: Profile/Star & Cart Icons
             HStack(spacing: 16) {
-                if screenState == .guestPromo {
-                    // Profile Icon
-                    Button(action: {
-                        if let onProfileTap = onProfileTap {
-                            onProfileTap()
-                        } else {
-                            authSource = .signIn
-                            showLoginFlow = true
-                        }
-                    }) {
-                        Image(systemName: "person")
-                            .font(.system(size: 19, weight: .regular))
-                            .foregroundColor(Color("app_black"))
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                } else {
-                    // Star Button
-                    Button(action: {
-                        AccountSheetManager.shared.handleStarTap()
-                    }) {
-                        Image(systemName: "star")
-                            .font(.system(size: 18, weight: .regular))
-                            .foregroundColor(Color("app_black"))
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                }
+                // Profile / Star Button (Person icon when guest, Star icon when logged in)
+                TopProfileOrStarButton(action: onProfileTap, iconSize: 19)
                 
                 // Cart Button (Red with Live Badge)
                 TopCartButton(action: {
@@ -846,6 +823,7 @@ struct RewardsAuthFlowView: View {
                         mode: mode,
                         onVerificationSuccess: {
                             UserDefaults.standard.set(false, forKey: "isGuestUser")
+                            NotificationCenter.default.post(name: .userLoggedInNotification, object: nil)
                             dismiss()
                             onSuccess?(initialSource, destination)
                         },

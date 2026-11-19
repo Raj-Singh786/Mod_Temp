@@ -827,16 +827,8 @@ struct MenuView: View {
                 Spacer()
                 
                 HStack(spacing: 16) {
-                    // Profile Icon
-                    Button(action: {
-                        onProfileTap?()
-                    }) {
-                        Image(systemName: "person")
-                            .font(.system(size: 20, weight: .regular))
-                            .foregroundColor(Color("app_black"))
-                            .frame(width: 34, height: 34)
-                    }
-                    .buttonStyle(PlainButtonStyle())
+                    // Profile / Star Button (Person icon when guest, Star icon when logged in)
+                    TopProfileOrStarButton(action: onProfileTap, iconSize: 20)
                     
                     // Cart Icon with Live Item Count Badge
                     TopCartButton(action: {

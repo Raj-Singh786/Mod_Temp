@@ -250,12 +250,9 @@ struct CartView: View {
             
             Spacer()
             
-            // Right: Profile + Cart with Live Badge
+            // Right: Profile/Star + Cart with Live Badge
             HStack(spacing: 16) {
-                Image(systemName: "person")
-                    .font(.system(size: 19, weight: .regular))
-                    .foregroundColor(Color("app_black"))
-                    .frame(width: 32, height: 32)
+                TopProfileOrStarButton(iconSize: 18)
                 
                 TopCartButton(action: nil)
             }

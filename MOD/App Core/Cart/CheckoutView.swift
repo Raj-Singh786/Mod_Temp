@@ -336,11 +336,9 @@ struct CheckoutView: View {
             
             Spacer()
             
-            // Right: Profile & Cart Icons
+            // Right: Profile/Star & Cart Icons
             HStack(spacing: 16) {
-                Image(systemName: "person")
-                    .font(.system(size: 18, weight: .regular))
-                    .foregroundColor(Color("app_black"))
+                TopProfileOrStarButton(iconSize: 18)
                 
                 TopCartButton(action: {})
             }

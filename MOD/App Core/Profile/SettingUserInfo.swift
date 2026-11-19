@@ -19,12 +19,37 @@ final class AccountSheetManager: ObservableObject {
     
     @Published var showAccountSheet: Bool = false
     @Published var showLoginSheet: Bool = false
+    @Published var isGuestUser: Bool = (UserDefaults.standard.object(forKey: "isGuestUser") as? Bool) ?? true
     
-    private init() {}
+    private var cancellables = Set<AnyCancellable>()
+    
+    private init() {
+        refreshGuestStatus()
+        
+        NotificationCenter.default.publisher(for: .userLoggedOutNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.isGuestUser = true
+            }
+            .store(in: &cancellables)
+            
+        NotificationCenter.default.publisher(for: .userLoggedInNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.isGuestUser = false
+            }
+            .store(in: &cancellables)
+    }
+    
+    func refreshGuestStatus() {
+        if let saved = UserDefaults.standard.object(forKey: "isGuestUser") as? Bool {
+            isGuestUser = saved
+        }
+    }
     
     func handleStarTap() {
-        let isGuest = (UserDefaults.standard.object(forKey: "isGuestUser") as? Bool) ?? false
-        if isGuest {
+        refreshGuestStatus()
+        if isGuestUser {
             if let appDelegate = kSharedAppDelegate {
                 appDelegate.moveToAuth(initialDestination: .login)
             } else {
@@ -46,24 +71,33 @@ extension Notification.Name {
     static let userLoggedInNotification = Notification.Name("userLoggedInNotification")
 }
 
-// MARK: - Reusable Top Star Button Component
+// MARK: - Reusable Top Profile / Star Button Component
 
-struct TopStarButton: View {
+typealias TopStarButton = TopProfileOrStarButton
+
+struct TopProfileOrStarButton: View {
     var action: (() -> Void)? = nil
+    var iconSize: CGFloat = 18
+    
+    @ObservedObject private var accountManager = AccountSheetManager.shared
     
     var body: some View {
         Button(action: {
             if let action = action {
                 action()
             } else {
-                AccountSheetManager.shared.handleStarTap()
+                accountManager.handleStarTap()
             }
         }) {
-            Image(systemName: "star")
-                .font(.system(size: 18, weight: .regular))
+            Image(systemName: accountManager.isGuestUser ? "person" : "star")
+                .font(.system(size: accountManager.isGuestUser ? iconSize + 1.5 : iconSize, weight: .regular))
                 .foregroundColor(Color("app_black"))
+                .frame(width: 34, height: 34)
         }
         .buttonStyle(PlainButtonStyle())
+        .onAppear {
+            accountManager.refreshGuestStatus()
+        }
     }
 }
 
@@ -494,18 +528,7 @@ struct DigitalMemberPassSheet: View {
             
             // Right: Star & Cart Icons
             HStack(spacing: 16) {
-                Button(action: {
-                    if let onStarTap = onStarTap {
-                        onStarTap()
-                    } else {
-                        AccountSheetManager.shared.handleStarTap()
-                    }
-                }) {
-                    Image(systemName: "star")
-                        .font(.system(size: 18, weight: .regular))
-                        .foregroundColor(Color("app_black"))
-                }
-                .buttonStyle(PlainButtonStyle())
+                TopProfileOrStarButton(action: onStarTap, iconSize: 18)
                 
                 Button(action: {
                     if let onCartTap = onCartTap {

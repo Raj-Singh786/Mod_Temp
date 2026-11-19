@@ -167,18 +167,7 @@ struct GroupDealCustomizationView: View {
             
             // Right: Star & Cart
             HStack(spacing: 16) {
-                Button(action: {
-                    if let onStarTap = onStarTap {
-                        onStarTap()
-                    } else {
-                        AccountSheetManager.shared.handleStarTap()
-                    }
-                }) {
-                    Image(systemName: "star")
-                        .font(.system(size: 18, weight: .regular))
-                        .foregroundColor(Color("app_black"))
-                }
-                .buttonStyle(PlainButtonStyle())
+                TopProfileOrStarButton(action: onStarTap, iconSize: 18)
                 
                 Button(action: {
                     if let onCartTap = onCartTap {

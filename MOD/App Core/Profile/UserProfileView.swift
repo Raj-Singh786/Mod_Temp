@@ -331,29 +331,7 @@ struct UserProfileView: View {
             
             // Right: Star / Person & Cart Icons
             HStack(spacing: 16) {
-                if isGuest {
-                    Button(action: {
-                        redirectToLogin()
-                    }) {
-                        Image(systemName: "person")
-                            .font(.system(size: 18, weight: .regular))
-                            .foregroundColor(Color("app_black"))
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                } else {
-                    Button(action: {
-                        if let onStarTap = onStarTap {
-                            onStarTap()
-                        } else {
-                            AccountSheetManager.shared.handleStarTap()
-                        }
-                    }) {
-                        Image(systemName: "star")
-                            .font(.system(size: 18, weight: .regular))
-                            .foregroundColor(Color("app_black"))
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                }
+                TopProfileOrStarButton(action: onStarTap, iconSize: 18)
                 
                 TopCartButton(action: onCartTap)
             }
