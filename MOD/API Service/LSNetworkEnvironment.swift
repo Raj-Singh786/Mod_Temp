@@ -8,7 +8,7 @@
 import Foundation
 
 // Network class
-enum NetworkEnviroment {
+enum LSNetworkEnvironment {
     case develpment(api: API)
     case production(api: API)
     

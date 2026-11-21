@@ -45,28 +45,35 @@ enum CheckoutPaymentMethod: String, CaseIterable, Identifiable {
     case card = "Card"
     case applePay = "Apple Pay"
     case googlePay = "Google Pay"
+    case modWallet = "MOD Wallet"
     
     var id: String { rawValue }
     
-    var subtitle: String {
+    func subtitle(walletBalance: Double = 25.0) -> String {
         switch self {
         case .card:
-            return "Visa •••• 4242 (Sample)"
+            return "Visa •••• 4242 (sample)"
         case .applePay:
             return "Simulated sheet"
         case .googlePay:
             return "Simulated sheet"
+        case .modWallet:
+            return String(format: "Pay in full · $%.2f funds", walletBalance)
         }
+    }
+    
+    var subtitle: String {
+        subtitle(walletBalance: 25.0)
     }
     
     var systemIcon: String {
         switch self {
         case .card:
-            return "creditcard.fill"
-        case .applePay:
-            return "applelogo"
-        case .googlePay:
-            return "g.circle.fill"
+            return "creditcard"
+        case .applePay, .googlePay:
+            return "phone.radiowaves.left.and.right"
+        case .modWallet:
+            return "wallet.pass"
         }
     }
 }
@@ -92,6 +99,8 @@ enum CheckoutTipSelection: Hashable {
 struct CheckoutView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var cartManager = CartManager.shared
+    @ObservedObject private var accountManager = AccountSheetManager.shared
+    @ObservedObject private var walletManager = WalletManager.shared
     
     // Callbacks
     var onBack: (() -> Void)? = nil
@@ -138,6 +147,16 @@ struct CheckoutView: View {
     
     // Payment
     @State private var selectedPayment: CheckoutPaymentMethod = .card
+    @State private var useServiceCredit: Bool = false
+    @State private var useGiftWalletFunds: Bool = false
+    
+    private var availablePaymentMethods: [CheckoutPaymentMethod] {
+        if accountManager.isGuestUser {
+            return [.card, .applePay, .googlePay]
+        } else {
+            return [.card, .applePay, .googlePay, .modWallet]
+        }
+    }
     
     // Promo Code
     @State private var showPromoSection: Bool = false
@@ -176,8 +195,24 @@ struct CheckoutView: View {
         }
     }
     
+    private var appliedServiceCredit: Double {
+        if !accountManager.isGuestUser && useServiceCredit {
+            return min(walletManager.serviceCredit, max(0.0, subtotal - appliedDiscount))
+        }
+        return 0.0
+    }
+    
+    private var appliedGiftFunds: Double {
+        if !accountManager.isGuestUser && useGiftWalletFunds {
+            let remaining = max(0.0, subtotal - appliedDiscount - appliedServiceCredit)
+            return min(walletManager.giftWalletFunds, remaining)
+        }
+        return 0.0
+    }
+    
     private var totalAmount: Double {
-        max(0.0, subtotal - appliedDiscount + estimatedTax + calculatedTip)
+        let base = max(0.0, subtotal - appliedDiscount - appliedServiceCredit - appliedGiftFunds)
+        return max(0.0, base + estimatedTax + calculatedTip)
     }
     
     private var rewardsEarnedPoints: Int {
@@ -298,6 +333,10 @@ struct CheckoutView: View {
             )
         }
         .onAppear {
+            accountManager.refreshGuestStatus()
+            if accountManager.isGuestUser && selectedPayment == .modWallet {
+                selectedPayment = .card
+            }
             if let initial = initialStoreName, !initial.isEmpty {
                 storeName = initial
             }
@@ -982,15 +1021,72 @@ struct CheckoutView: View {
                     )
             }
             
-            // Description
-            Text("Select a simulated payment method. Card, Apple Pay, or Google Pay. For testing purposes this screen uses simulated checkout for members.")
-                .font(.barlowRegular(size: 13))
-                .foregroundColor(Color("text_gary"))
-                .lineSpacing(2)
+            if !accountManager.isGuestUser {
+                // Member Wallet / Service Credit Toggles Box (Snap 2)
+                VStack(spacing: 0) {
+                    // Row 1: Use service credit
+                    HStack(alignment: .center, spacing: 14) {
+                        Toggle("", isOn: $useServiceCredit)
+                            .labelsHidden()
+                            .tint(Color("Button_red"))
+                            .scaleEffect(0.85)
+                        
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Use service credit")
+                                .font(.barlowBold(size: 14.5))
+                                .foregroundColor(Color("app_black"))
+                            
+                            Text(String(format: "$%.2f available · applied first", walletManager.serviceCredit))
+                                .font(.barlowRegular(size: 12.5))
+                                .foregroundColor(Color("text_gary"))
+                        }
+                        
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    
+                    Divider()
+                        .background(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0))
+                        .padding(.horizontal, 14)
+                    
+                    // Row 2: Use gift-wallet funds
+                    HStack(alignment: .center, spacing: 14) {
+                        Toggle("", isOn: $useGiftWalletFunds)
+                            .labelsHidden()
+                            .tint(Color("Button_red"))
+                            .scaleEffect(0.85)
+                        
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Use gift-wallet funds")
+                                .font(.barlowBold(size: 14.5))
+                                .foregroundColor(Color("app_black"))
+                            
+                            Text(String(format: "$%.2f available · pay the rest another way", walletManager.giftWalletFunds))
+                                .font(.barlowRegular(size: 12.5))
+                                .foregroundColor(Color("text_gary"))
+                        }
+                        
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color(red: 0xF9 / 255.0, green: 0xF7 / 255.0, blue: 0xF2 / 255.0))
+                )
+            } else {
+                // Description (Snap 1)
+                Text("Guests can pay by card, Apple Pay or Google Pay. Points, wallet funds and service credit are for members.")
+                    .font(.barlowRegular(size: 13.5))
+                    .foregroundColor(Color("text_gary"))
+                    .lineSpacing(2)
+            }
             
-            // 3 Payment Option Cells
+            // Payment Option Cells (Red Dot Radio Design Matching Snap 1 & 2)
             VStack(spacing: 8) {
-                ForEach(CheckoutPaymentMethod.allCases) { method in
+                ForEach(availablePaymentMethods) { method in
                     let isSelected = selectedPayment == method
                     
                     Button(action: {
@@ -998,55 +1094,57 @@ struct CheckoutView: View {
                             selectedPayment = method
                         }
                     }) {
-                        HStack(spacing: 12) {
-                            // Method Icon
-                            if method == .card {
-                                Image(systemName: "creditcard")
-                                    .font(.system(size: 16, weight: .bold))
-                                    .foregroundColor(Color("Button_red"))
-                                    .frame(width: 24)
-                            } else if method == .applePay {
-                                Image(systemName: "applelogo")
-                                    .font(.system(size: 16))
-                                    .foregroundColor(Color("app_black"))
-                                    .frame(width: 24)
-                            } else {
-                                Image(systemName: "g.circle")
-                                    .font(.system(size: 16))
-                                    .foregroundColor(Color("app_black"))
-                                    .frame(width: 24)
+                        HStack(spacing: 14) {
+                            // Radio Button Dot
+                            ZStack {
+                                Circle()
+                                    .stroke(isSelected ? Color("Button_red") : Color(red: 0xBE / 255.0, green: 0xB9 / 255.0, blue: 0xB0 / 255.0), lineWidth: 1.5)
+                                    .frame(width: 19, height: 19)
+                                
+                                if isSelected {
+                                    Circle()
+                                        .fill(Color("Button_red"))
+                                        .frame(width: 8.5, height: 8.5)
+                                }
                             }
                             
+                            // Method Icon
+                            Image(systemName: method.systemIcon)
+                                .font(.system(size: 17, weight: .regular))
+                                .foregroundColor(Color("app_black"))
+                                .frame(width: 24, height: 24)
+                            
+                            // Method Title & Subtitle
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(method.rawValue)
-                                    .font(.barlowBold(size: 14))
+                                    .font(.barlowBold(size: 15))
                                     .foregroundColor(Color("app_black"))
                                 
-                                Text(method.subtitle)
-                                    .font(.barlowRegular(size: 12))
+                                Text(method.subtitle(walletBalance: walletManager.giftWalletFunds))
+                                    .font(.barlowRegular(size: 13))
                                     .foregroundColor(Color("text_gary"))
                             }
                             
                             Spacer()
                         }
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
+                        .padding(.vertical, 14)
                         .background(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(isSelected ? Color(red: 0xFD / 255.0, green: 0xF2 / 255.0, blue: 0xF4 / 255.0) : Color.white)
+                                .fill(isSelected ? Color(red: 0xFD / 255.0, green: 0xF5 / 255.0, blue: 0xF6 / 255.0) : Color.white)
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(isSelected ? Color("Button_red") : Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: isSelected ? 1.6 : 1.2)
+                                .stroke(isSelected ? Color("Button_red") : Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: isSelected ? 1.5 : 1.2)
                         )
                     }
                     .buttonStyle(PlainButtonStyle())
                 }
             }
             
-            // Caption
-            Text("No real charges will be made. This prototype never collects real card numbers.")
-                .font(.barlowRegular(size: 11.5))
+            // Caption (Matching Snap 1 & 2)
+            Text("No real charge is made. This prototype never collects card numbers.")
+                .font(.barlowRegular(size: 12))
                 .foregroundColor(Color("text_gary"))
                 .lineSpacing(2)
         }
@@ -1072,77 +1170,44 @@ struct CheckoutView: View {
                 .tracking(0.6)
                 .foregroundColor(Color("app_black"))
             
-            // Dynamic Item Rows
-            VStack(spacing: 8) {
+            // Dynamic Item Rows (Matching Snap 1)
+            VStack(spacing: 12) {
                 if let group = groupOrder, !group.participants.flatMap({ $0.items }).isEmpty {
                     ForEach(group.participants) { participant in
                         if !participant.items.isEmpty {
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 8) {
                                 Text("\(participant.name.uppercased()) (\(participant.isHost ? "Host" : "Member"))")
                                     .font(.barlowBold(size: 12))
                                     .foregroundColor(Color("Button_red"))
                                     .padding(.top, 4)
                                 
                                 ForEach(participant.items) { food in
-                                    HStack {
-                                        HStack(spacing: 6) {
-                                            Circle()
-                                                .fill(Color("Button_red"))
-                                                .frame(width: 6, height: 6)
-                                            
-                                            Text(food.title)
-                                                .font(.barlowSemiBold(size: 14))
-                                                .foregroundColor(Color("app_black"))
-                                        }
-                                        
-                                        Spacer()
-                                        
-                                        Text(String(format: "$%.2f", food.price))
-                                            .font(.barlowBold(size: 14))
-                                            .foregroundColor(Color("app_black"))
-                                    }
+                                    itemSummaryRow(quantity: 1, title: food.title, subtitle: nil, price: food.price)
                                 }
                             }
                         }
                     }
                 } else if cartManager.items.isEmpty {
-                    // Fallback matching snapshot
-                    HStack {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(Color("Button_red"))
-                                .frame(width: 6, height: 6)
-                            
-                            Text("Build Your Pizza")
-                                .font(.barlowSemiBold(size: 14))
-                                .foregroundColor(Color("app_black"))
-                        }
-                        
-                        Spacer()
-                        
-                        Text("$11.99")
-                            .font(.barlowBold(size: 14))
-                            .foregroundColor(Color("app_black"))
+                    // Fallback matching snapshot 1
+                    VStack(alignment: .leading, spacing: 12) {
+                        itemSummaryRow(quantity: 1, title: "Carnivore", subtitle: nil, price: 13.99)
+                        itemSummaryRow(
+                            quantity: 1,
+                            title: "Build Your Pizza",
+                            subtitle: "Sauce: Frank's Buffalo · Add Pepperoni (Extra) · Add Jalapeños (Right 1/2) · Add Red onion (Light)",
+                            price: 11.99
+                        )
+                        itemSummaryRow(quantity: 2, title: "No Name Cake", subtitle: nil, price: 7.98)
+                        itemSummaryRow(quantity: 2, title: "House-Made Lemonade", subtitle: nil, price: 5.98)
                     }
                 } else {
                     ForEach(cartManager.items) { item in
-                        HStack {
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(Color("Button_red"))
-                                    .frame(width: 6, height: 6)
-                                
-                                Text(item.quantity > 1 ? "\(item.quantity)× \(item.title)" : item.title)
-                                    .font(.barlowSemiBold(size: 14))
-                                    .foregroundColor(Color("app_black"))
-                            }
-                            
-                            Spacer()
-                            
-                            Text(item.formattedItemTotal)
-                                .font(.barlowBold(size: 14))
-                                .foregroundColor(Color("app_black"))
-                        }
+                        itemSummaryRow(
+                            quantity: item.quantity,
+                            title: item.title,
+                            subtitle: item.details,
+                            price: item.price * Double(item.quantity)
+                        )
                     }
                 }
             }
@@ -1221,6 +1286,14 @@ struct CheckoutView: View {
                 
                 if appliedDiscount > 0 {
                     summaryRow(title: "Discount", amount: String(format: "-$%.2f", appliedDiscount), isDiscount: true)
+                }
+                
+                if appliedServiceCredit > 0 {
+                    summaryRow(title: "Service credit", amount: String(format: "-$%.2f", appliedServiceCredit), isDiscount: true)
+                }
+                
+                if appliedGiftFunds > 0 {
+                    summaryRow(title: "Gift-wallet funds", amount: String(format: "-$%.2f", appliedGiftFunds), isDiscount: true)
                 }
                 
                 summaryRow(title: "Estimated tax", amount: String(format: "$%.2f", estimatedTax))
@@ -1334,6 +1407,34 @@ struct CheckoutView: View {
             Text(amount)
                 .font(.barlowMedium(size: 13.5))
                 .foregroundColor(isDiscount ? Color(red: 0x2E / 255.0, green: 0x7D / 255.0, blue: 0x32 / 255.0) : Color("app_black"))
+        }
+    }
+    
+    private func itemSummaryRow(quantity: Int, title: String, subtitle: String? = nil, price: Double) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text("\(quantity)×")
+                .font(.barlowBold(size: 14.5))
+                .foregroundColor(Color("Button_red"))
+                .frame(width: 24, alignment: .leading)
+            
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.barlowSemiBold(size: 15))
+                    .foregroundColor(Color("app_black"))
+                
+                if let sub = subtitle, !sub.isEmpty {
+                    Text(sub)
+                        .font(.barlowRegular(size: 12.5))
+                        .foregroundColor(Color("text_gary"))
+                        .lineSpacing(2)
+                }
+            }
+            
+            Spacer()
+            
+            Text(String(format: "$%.2f", price))
+                .font(.barlowBold(size: 15))
+                .foregroundColor(Color("app_black"))
         }
     }
     

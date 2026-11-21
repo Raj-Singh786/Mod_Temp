@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>MOD will Access user location to identify nearby MOD Store location</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Barlow-Black.ttf</string>
