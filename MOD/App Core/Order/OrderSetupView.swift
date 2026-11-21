@@ -379,7 +379,7 @@ struct OrderSetupView: View {
             // Header Bar
             HStack(alignment: .center) {
                 Text("ORDER SETUP")
-                    .font(.oswaldBold(size: 22))
+                    .font(.oswaldMedium(size: 22))
                     .tracking(0.6)
                     .foregroundColor(Color("app_black"))
                 
@@ -490,7 +490,7 @@ struct OrderSetupView: View {
         VStack(alignment: .leading, spacing: 12) {
             // Title
             Text("STORE")
-                .font(.oswaldBold(size: 16))
+                .font(.oswaldMedium(size: 16))
                 .tracking(0.6)
                 .foregroundColor(Color("app_black"))
             
@@ -524,7 +524,7 @@ struct OrderSetupView: View {
                     .padding(.horizontal, 16)
                     .frame(height: 42)
                     .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: 21, style: .continuous)
                             .fill(Color("app_black"))
                     )
                 }
@@ -539,10 +539,10 @@ struct OrderSetupView: View {
                 }
             }) {
                 HStack(spacing: 8) {
-                    Image(systemName: "scope")
+                    Image(systemName: "dot.scope")
                         .font(.system(size: 14, weight: .bold))
                     Text("USE MY CURRENT LOCATION")
-                        .font(.oswaldBold(size: 13.5))
+                        .font(.oswaldMedium(size: 13.5))
                         .tracking(0.8)
                 }
                 .foregroundColor(Color("app_black"))
@@ -559,9 +559,10 @@ struct OrderSetupView: View {
             // Nearest Location Banner
             if isLocationFilterActive {
                 HStack(alignment: .center, spacing: 8) {
-                    Image(systemName: "mappin.circle.fill")
-                        .font(.system(size: 16))
-                        .foregroundColor(Color(red: 0x4A / 255.0, green: 0x7E / 255.0, blue: 0x8F / 255.0))
+                    Image("map12")
+                        .resizable()
+                            .scaledToFit()
+                            .frame(width: 15, height: 15)
                     
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 3) {
@@ -585,8 +586,9 @@ struct OrderSetupView: View {
                         }
                     }) {
                         Text("Clear")
-                            .font(.barlowBold(size: 13))
+                            .font(.barlowRegular(size: 13))
                             .foregroundColor(Color("Button_red"))
+                            .underline()
                     }
                     .buttonStyle(PlainButtonStyle())
                 }

@@ -1012,7 +1012,7 @@ struct MenuView: View {
     private var menuTitleSection: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("MENU")
-                .font(.oswaldBold(size: 32))
+                .font(.oswaldMedium(size: 32))
                 .tracking(0.8)
                 .foregroundColor(Color("app_black"))
             
