@@ -294,7 +294,7 @@ struct CartView: View {
                     
                     Image(item.imageName ?? "PizzaOn")
                         .resizable()
-                        .scaledToFit()
+                        .scaledToFill()
                         .frame(width: 50, height: 50)
                         .clipShape(Circle())
                 }
@@ -473,7 +473,7 @@ struct CartView: View {
                 
                 Image("Desert")
                     .resizable()
-                    .scaledToFit()
+                    .scaledToFill()
                     .frame(width: 52, height: 52)
                     .clipShape(Circle())
             }

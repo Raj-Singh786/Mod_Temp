@@ -365,30 +365,35 @@ struct UserProfileView: View {
         }
         .padding(20)
         .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .fill(
                     LinearGradient(
                         gradient: Gradient(colors: [
-                            Color(red: 0x22 / 255.0, green: 0x18 / 255.0, blue: 0x1C / 255.0),
-                            Color(red: 0x44 / 255.0, green: 0x1A / 255.0, blue: 0x22 / 255.0),
-                            Color(red: 0x1E / 255.0, green: 0x17 / 255.0, blue: 0x1A / 255.0)
+                            Color(red: 0x1F / 255.0, green: 0x18 / 255.0, blue: 0x1B / 255.0),
+                            Color(red: 0x27 / 255.0, green: 0x18 / 255.0, blue: 0x1D / 255.0),
+                            Color(red: 0x4A / 255.0, green: 0x18 / 255.0, blue: 0x24 / 255.0)
                         ]),
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                        startPoint: .bottomLeading,
+                        endPoint: .topTrailing
                     )
                 )
-                .shadow(color: Color.black.opacity(0.15), radius: 10, x: 0, y: 4)
+                .shadow(color: Color.black.opacity(0.18), radius: 10, x: 0, y: 4)
         )
     }
     
     private var guestHeroTopSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 14) {
-                // Circle Avatar with outline person
+            HStack(alignment: .top, spacing: 14) {
+                // Circular View Around Guest Profile Icon
                 ZStack {
                     Circle()
+                        .stroke(Color.white.opacity(0.22), lineWidth: 1.5)
+                        .background(Circle().fill(Color.white.opacity(0.06)))
+                        .frame(width: 74, height: 74)
+                    
+                    Circle()
                         .fill(Color.white.opacity(0.14))
-                        .frame(width: 56, height: 56)
+                        .frame(width: 54, height: 54)
                     
                     Image(systemName: "person")
                         .font(.system(size: 24, weight: .regular))
@@ -396,9 +401,9 @@ struct UserProfileView: View {
                 }
                 
                 // Name & Subtext
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("GUEST")
-                        .font(.oswaldBold(size: 24))
+                        .font(.oswaldBold(size: 26))
                         .foregroundColor(.white)
                     
                     Text("Ordering as a guest on this device")
@@ -425,27 +430,38 @@ struct UserProfileView: View {
                     )
             }
             .buttonStyle(PlainButtonStyle())
+            
+            // Subtle horizontal divider below top section
+            Rectangle()
+                .fill(Color.white.opacity(0.12))
+                .frame(height: 1)
+                .padding(.top, 2)
         }
     }
     
     private var loggedInHeroTopSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 14) {
-                // Avatar Circle
+            HStack(alignment: .top, spacing: 14) {
+                // Circular View Around Profile Icon
                 ZStack {
                     Circle()
+                        .stroke(Color.white.opacity(0.22), lineWidth: 1.5)
+                        .background(Circle().fill(Color.white.opacity(0.06)))
+                        .frame(width: 74, height: 74)
+                    
+                    Circle()
                         .fill(Color(red: 0xF3 / 255.0, green: 0xEB / 255.0, blue: 0xDD / 255.0))
-                        .frame(width: 56, height: 56)
+                        .frame(width: 54, height: 54)
                     
                     Text(initialLetter.uppercased())
                         .font(.oswaldBold(size: 26))
                         .foregroundColor(Color(red: 0x76 / 255.0, green: 0x1E / 255.0, blue: 0x2A / 255.0))
                 }
                 
-                // Name & Tier Info
-                VStack(alignment: .leading, spacing: 4) {
+                // Name & Tier Info & Subtext Aligned
+                VStack(alignment: .leading, spacing: 6) {
                     Text(fullName.uppercased())
-                        .font(.oswaldBold(size: 24))
+                        .font(.oswaldBold(size: 26))
                         .foregroundColor(.white)
                     
                     // Tier Pill Badge
@@ -453,22 +469,24 @@ struct UserProfileView: View {
                         .font(.barlowBold(size: 11))
                         .foregroundColor(Color(red: 0x6E / 255.0, green: 0x51 / 255.0, blue: 0x22 / 255.0))
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 3)
+                        .padding(.vertical, 3.5)
                         .background(
                             Capsule()
                                 .fill(Color(red: 0xF7 / 255.0, green: 0xEE / 255.0, blue: 0xD8 / 255.0))
                         )
+                    
+                    // Description below Silver member, aligned to Silver member
+                    Text("MOD Rewards member · signed in with\nSMS")
+                        .font(.barlowRegular(size: 13))
+                        .foregroundColor(Color.white.opacity(0.72))
+                        .lineSpacing(2.5)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 
                 Spacer()
             }
             
-            // Enrollment info subtext
-            Text("MOD Rewards member · Signed in with SMS")
-                .font(.barlowRegular(size: 13))
-                .foregroundColor(Color.white.opacity(0.7))
-            
-            // SIGN OUT Button
+            // SIGN OUT Button (aligned to leading edge under profile icon)
             Button(action: {
                 handleSignOut()
             }) {
@@ -485,6 +503,12 @@ struct UserProfileView: View {
                     )
             }
             .buttonStyle(PlainButtonStyle())
+            
+            // Subtle horizontal divider below top section
+            Rectangle()
+                .fill(Color.white.opacity(0.12))
+                .frame(height: 1)
+                .padding(.top, 2)
         }
     }
     
@@ -501,14 +525,15 @@ struct UserProfileView: View {
             // Row 1: Points, Wallet, Orders
             HStack(spacing: 8) {
                 statBox(value: points.formattedWithSeparator, label: "Points")
-                statBox(value: "$45.00", label: "Wallet")
+                statBox(value: String(format: "$%.2f", walletManager.giftWalletFunds), label: "Wallet")
                 statBox(value: "\(ordersCount)", label: "Orders")
             }
             
-            // Row 2: Saved favorite
+            // Row 2: Saved pizzas (aligned to 1/3 column matching Row 1)
             HStack(spacing: 8) {
-                statBox(value: "\(savedFavoritesCount)", label: "Saved favorite")
-                Spacer()
+                statBox(value: "\(savedFavoritesCount)", label: "Saved pizzas")
+                Color.clear.frame(maxWidth: .infinity)
+                Color.clear.frame(maxWidth: .infinity)
             }
         }
     }
@@ -517,50 +542,53 @@ struct UserProfileView: View {
         VStack(alignment: .leading, spacing: 6) {
             if isGuest {
                 Text("Profile 0% complete")
-                    .font(.barlowSemiBold(size: 13.5))
+                    .font(.barlowSemiBold(size: 14))
                     .foregroundColor(.white)
                 
                 Text("Add: Name, Email, Phone, Birthday, Food preferences")
-                    .font(.barlowRegular(size: 12))
+                    .font(.barlowRegular(size: 12.5))
                     .foregroundColor(Color.white.opacity(0.7))
                 
-                // Empty Progress Bar
+                // Empty Progress Bar (Thicker)
                 Capsule()
                     .fill(Color.white.opacity(0.2))
-                    .frame(height: 6)
+                    .frame(height: 10)
             } else {
                 Text("Profile \(profileCompletionPercent)% complete")
-                    .font(.barlowSemiBold(size: 13.5))
+                    .font(.barlowSemiBold(size: 14))
                     .foregroundColor(.white)
                 
-                Text(birthday.isEmpty ? "Add birthday for 40 pts + treat" : "Birthday added! Enjoy your birthday treat")
-                    .font(.barlowRegular(size: 12))
+                Text(birthday.isEmpty ? "Add: Birthday, Food preferences" : "Birthday added! Enjoy your birthday treat")
+                    .font(.barlowRegular(size: 12.5))
                     .foregroundColor(Color.white.opacity(0.7))
                 
-                // Progress Bar
+                // Progress Bar (Thicker, matching snapshot)
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule()
                             .fill(Color.white.opacity(0.2))
-                            .frame(height: 6)
+                            .frame(height: 10)
                         
                         Capsule()
                             .fill(
                                 LinearGradient(
                                     colors: [
-                                        Color(red: 0xF3 / 255.0, green: 0xCF / 255.0, blue: 0x7A / 255.0),
+                                        Color(red: 0xF9 / 255.0, green: 0xDE / 255.0, blue: 0x9B / 255.0),
                                         Color(red: 0xDE / 255.0, green: 0xB1 / 255.0, blue: 0x58 / 255.0)
                                     ],
                                     startPoint: .leading,
                                     endPoint: .trailing
                                 )
                             )
-                            .frame(width: max(0, min(geo.size.width, geo.size.width * CGFloat(profileCompletionPercent) / 100.0)), height: 6)
+                            .frame(
+                                width: max(10, min(geo.size.width, geo.size.width * CGFloat(profileCompletionPercent) / 100.0)),
+                                height: 10
+                            )
                     }
                 }
-                .frame(height: 6)
+                .frame(height: 10)
                 
-                Text("Finish name, email, phone and birthday to earn +100 pts")
+                Text("Finish name, email, phone and birthday to earn +100 pts.")
                     .font(.barlowRegular(size: 12))
                     .foregroundColor(Color.white.opacity(0.7))
                     .padding(.top, 4)
@@ -926,7 +954,7 @@ struct UserProfileView: View {
                 .foregroundColor(Color("text_gary"))
             
             Text(value)
-                .font((isBoldValue || !isPlaceholder) ? .barlowBold(size: 14.5) : .barlowRegular(size: 13.5))
+                .font((isBoldValue || !isPlaceholder) ? .barlowMedium(size: 14.5) : .barlowRegular(size: 13.5))
                 .foregroundColor(isPlaceholder ? Color("text_gary") : Color("app_black"))
         }
         .frame(maxWidth: .infinity, alignment: .leading)

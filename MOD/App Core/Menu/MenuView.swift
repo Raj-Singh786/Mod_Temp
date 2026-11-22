@@ -863,10 +863,11 @@ struct MenuView: View {
                     HStack(spacing: 7) {
                         Image(systemName: "bag")
                             .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundColor(selectedOrderType == 0 ? Color("Button_red") : Color("text_gary"))
                         Text("Pickup")
                             .font(.barlowSemiBold(size: 14.5))
+                            .foregroundColor(selectedOrderType == 0 ? Color("app_black") : Color("text_gary"))
                     }
-                    .foregroundColor(selectedOrderType == 0 ? Color("Button_red") : Color("app_black"))
                     .frame(maxWidth: .infinity)
                     .frame(height: 38)
                     .background(
@@ -874,11 +875,7 @@ struct MenuView: View {
                             if selectedOrderType == 0 {
                                 Capsule()
                                     .fill(Color.white)
-                                    .overlay(
-                                        Capsule()
-                                            .stroke(Color("Button_red"), lineWidth: 1.6)
-                                    )
-                                    .shadow(color: Color.black.opacity(0.05), radius: 2, x: 0, y: 1)
+                                    .shadow(color: Color.black.opacity(0.06), radius: 3, x: 0, y: 1)
                             } else {
                                 Color.clear
                             }
@@ -896,10 +893,11 @@ struct MenuView: View {
                     HStack(spacing: 7) {
                         Image(systemName: "box.truck")
                             .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundColor(selectedOrderType == 1 ? Color("Button_red") : Color("text_gary"))
                         Text("Delivery")
                             .font(.barlowSemiBold(size: 14.5))
+                            .foregroundColor(selectedOrderType == 1 ? Color("app_black") : Color("text_gary"))
                     }
-                    .foregroundColor(selectedOrderType == 1 ? Color("Button_red") : Color("app_black"))
                     .frame(maxWidth: .infinity)
                     .frame(height: 38)
                     .background(
@@ -907,11 +905,7 @@ struct MenuView: View {
                             if selectedOrderType == 1 {
                                 Capsule()
                                     .fill(Color.white)
-                                    .overlay(
-                                        Capsule()
-                                            .stroke(Color("Button_red"), lineWidth: 1.6)
-                                    )
-                                    .shadow(color: Color.black.opacity(0.05), radius: 2, x: 0, y: 1)
+                                    .shadow(color: Color.black.opacity(0.06), radius: 3, x: 0, y: 1)
                             } else {
                                 Color.clear
                             }

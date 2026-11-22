@@ -212,7 +212,7 @@ struct UserRewardView: View {
                     ZStack(alignment: .leading) {
                         Capsule()
                             .fill(Color.white.opacity(0.18))
-                            .frame(height: 7)
+                            .frame(height: 10)
                         
                         Capsule()
                             .fill(
@@ -225,10 +225,10 @@ struct UserRewardView: View {
                                     endPoint: .trailing
                                 )
                             )
-                            .frame(width: max(0, min(geo.size.width, geo.size.width * (CGFloat(availablePoints) / 1500.0))), height: 7)
+                            .frame(width: max(0, min(geo.size.width, geo.size.width * (CGFloat(availablePoints) / 1500.0))), height: 10)
                     }
                 }
-                .frame(height: 7)
+                .frame(height: 10)
                 
                 Text("2,500 lifetime pts to Gold")
                     .font(.barlowRegular(size: 12))
@@ -388,7 +388,7 @@ struct UserRewardView: View {
                     // Title Row (with optional Gold badge)
                     HStack(alignment: .center, spacing: 8) {
                         Text(reward.title)
-                            .font(.oswaldMedium(size: 16.5))
+                            .font(.oswaldLight(size: 16.5))
                             .foregroundColor(Color("app_black"))
                             .lineLimit(1)
                         
@@ -682,64 +682,66 @@ struct UserRewardView: View {
     // MARK: - 5. Bonus Points Section
     
     private var bonusPointsSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
+            // Header inside the box
             Text("BONUS POINTS")
-                .font(.oswaldMedium(size: 20))
+                .font(.oswaldMedium(size: 22))
                 .tracking(0.6)
                 .foregroundColor(Color("app_black"))
             
-            VStack(spacing: 14) {
-                // 1. Complete your profile
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Complete your profile")
-                            .font(.barlowBold(size: 15))
-                            .foregroundColor(Color("app_black"))
-                        
-                        Text("+100 pts once: need name, email, phone and birthday")
-                            .font(.barlowRegular(size: 13))
-                            .foregroundColor(Color("text_gary"))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+            // 1. Complete your profile
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Complete your profile")
+                        .font(.barlowBold(size: 16))
+                        .foregroundColor(Color("app_black"))
                     
-                    Spacer()
-                    
-                    Button(action: {
-                        isProfileFinished.toggle()
-                        if isProfileFinished {
-                            availablePoints += 100
-                            lifetimePoints += 100
-                        } else {
-                            availablePoints -= 100
-                            lifetimePoints -= 100
-                        }
-                    }) {
-                        Text(isProfileFinished ? "COMPLETED" : "FINISH PROFILE")
-                            .font(.oswaldMedium(size: 12))
-                            .tracking(0.6)
-                            .foregroundColor(isProfileFinished ? Color.white : Color("app_black"))
-                            .padding(.horizontal, 14)
-                            .frame(height: 36)
-                            .background(
-                                Capsule()
-                                    .fill(isProfileFinished ? Color("Button_red") : Color.white)
-                            )
-                            .overlay(
-                                Capsule()
-                                    .stroke(Color(red: 0xD8 / 255.0, green: 0xD1 / 255.0, blue: 0xC6 / 255.0), lineWidth: 1.2)
-                            )
-                    }
-                    .buttonStyle(PlainButtonStyle())
+                    Text("+100 pts once · needs name, email,\nphone and birthday")
+                        .font(.barlowRegular(size: 13))
+                        .foregroundColor(Color("text_gary"))
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 
-                Divider()
-                    .background(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0))
+                Spacer()
                 
-                // 2. Pizza Explorer
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
+                Button(action: {
+                    isProfileFinished.toggle()
+                    if isProfileFinished {
+                        availablePoints += 100
+                        lifetimePoints += 100
+                    } else {
+                        availablePoints -= 100
+                        lifetimePoints -= 100
+                    }
+                }) {
+                    Text(isProfileFinished ? "COMPLETED" : "FINISH PROFILE")
+                        .font(.oswaldMedium(size: 12.5))
+                        .tracking(0.8)
+                        .foregroundColor(isProfileFinished ? Color.white : Color("app_black"))
+                        .padding(.horizontal, 16)
+                        .frame(height: 38)
+                        .background(
+                            Capsule()
+                                .fill(isProfileFinished ? Color("Button_red") : Color.white)
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(isProfileFinished ? Color("Button_red") : Color("app_black"), lineWidth: 1.5)
+                        )
+                }
+                .buttonStyle(PlainButtonStyle())
+            }
+            
+            Divider()
+                .background(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0))
+            
+            // 2. Pizza Explorer
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .bottom) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text("Pizza Explorer")
-                            .font(.barlowBold(size: 15))
+                            .font(.barlowBold(size: 16))
                             .foregroundColor(Color("app_black"))
                         
                         Text("Try 3 different signature pizzas · +250 pts")
@@ -749,39 +751,38 @@ struct UserRewardView: View {
                     
                     Spacer()
                     
-                    HStack(spacing: 6) {
-                        // Progress bars: 2 filled, 1 gray
-                        HStack(spacing: 4) {
-                            RoundedRectangle(cornerRadius: 2)
-                                .fill(Color("Button_red"))
-                                .frame(width: 14, height: 5)
-                            
-                            RoundedRectangle(cornerRadius: 2)
-                                .fill(Color("Button_red"))
-                                .frame(width: 14, height: 5)
-                            
-                            RoundedRectangle(cornerRadius: 2)
-                                .fill(Color(red: 0xE2 / 255.0, green: 0xDC / 255.0, blue: 0xD0 / 255.0))
-                                .frame(width: 14, height: 5)
-                        }
-                        
-                        Text("2/3")
-                            .font(.barlowSemiBold(size: 13))
-                            .foregroundColor(Color("app_black"))
-                    }
+                    Text("2/3")
+                        .font(.barlowRegular(size: 15))
+                        .foregroundColor(Color("text_gary"))
                 }
+                
+                // Progress capsules: 2 filled red, 1 unfilled light gray
+                HStack(spacing: 5) {
+                    Capsule()
+                        .fill(Color("Button_red"))
+                        .frame(width: 22, height: 6)
+                    
+                    Capsule()
+                        .fill(Color("Button_red"))
+                        .frame(width: 22, height: 6)
+                    
+                    Capsule()
+                        .fill(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0))
+                        .frame(width: 22, height: 6)
+                }
+                .padding(.top, 2)
             }
-            .padding(18)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(Color.white)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .stroke(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: 1.2)
-                    )
-                    .shadow(color: Color.black.opacity(0.03), radius: 6, x: 0, y: 2)
-            )
         }
+        .padding(18)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color.white)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: 1.2)
+                )
+                .shadow(color: Color.black.opacity(0.04), radius: 8, x: 0, y: 2)
+        )
         .padding(.top, 4)
     }
     
@@ -797,9 +798,9 @@ struct UserRewardView: View {
                         .foregroundColor(Color("Button_red"))
                     
                     Text("EARN IN STORE")
-                        .font(.oswaldMedium(size: 16))
+                        .font(.oswaldRegular(size: 16))
                         .tracking(0.6)
-                        .foregroundColor(Color("Button_red"))
+                        .foregroundColor(Color("app_black"))
                 }
                 
                 // Description

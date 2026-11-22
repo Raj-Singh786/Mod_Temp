@@ -748,7 +748,7 @@ struct MenuCustomizationView: View {
                     if let uiImg = UIImage(named: pizzaImageName) {
                         Image(uiImage: uiImg)
                             .resizable()
-                            .scaledToFit()
+                            .scaledToFill()
                             .frame(width: 205, height: 205)
                             .clipShape(Circle())
                             .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 4)
@@ -759,7 +759,7 @@ struct MenuCustomizationView: View {
                     } else {
                         Image("PizzaOn")
                             .resizable()
-                            .scaledToFit()
+                            .scaledToFill()
                             .frame(width: 205, height: 205)
                             .clipShape(Circle())
                             .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 4)
@@ -1654,21 +1654,21 @@ struct MenuCustomizationView: View {
                 if let uiImg = UIImage(named: pizzaImageName) {
                     Image(uiImage: uiImg)
                         .resizable()
-                        .scaledToFit()
+                        .scaledToFill()
                         .frame(width: 205, height: 205)
                         .clipShape(Circle())
                         .shadow(color: Color.black.opacity(0.12), radius: 8, x: 0, y: 4)
                 } else if let fallback = UIImage(named: "salad") {
                     Image(uiImage: fallback)
                         .resizable()
-                        .scaledToFit()
+                        .scaledToFill()
                         .frame(width: 205, height: 205)
                         .clipShape(Circle())
                         .shadow(color: Color.black.opacity(0.12), radius: 8, x: 0, y: 4)
                 } else {
                     Image("PizzaOn")
                         .resizable()
-                        .scaledToFit()
+                        .scaledToFill()
                         .frame(width: 205, height: 205)
                         .clipShape(Circle())
                         .shadow(color: Color.black.opacity(0.12), radius: 8, x: 0, y: 4)
