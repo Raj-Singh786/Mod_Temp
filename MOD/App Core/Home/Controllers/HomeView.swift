@@ -6,6 +6,8 @@
 //
 
 import SwiftUI
+import CoreLocation
+import Combine
 
 // MARK: - Models
 
@@ -43,6 +45,9 @@ struct HomeView: View {
     var targetPoints: Int = 1500
     var userTier: String = "Silver"
     var lifetimePointsToGold: Int = 2900
+    @StateObject private var viewModel = HomeViewModel()
+    @State private var hasFetchedNearbyRestaurants = false
+    @State private var isFetchingNearbyRestaurants = false
     
     // MARK: - Callbacks
     
@@ -59,6 +64,10 @@ struct HomeView: View {
     var onSignIn: (() -> Void)? = nil
     var onJoinRewards: (() -> Void)? = nil
     var onClaimOffer: (() -> Void)? = nil
+    
+    // MARK: - Dependencies
+    
+    @ObservedObject private var locationManager = LSLocationManager.shared
     
     // MARK: - State
     
@@ -199,6 +208,7 @@ struct HomeView: View {
                 currentDeliveryAddress: deliveryAddress,
                 currentPickupOption: selectedPickupOption,
                 currentWhenText: orderSetupInitialTab == 0 ? (isPickupScheduled ? pickupWhenText : "ASAP · ~15 min") : (isDeliveryScheduled ? deliveryWhenText : "ASAP unavailable"),
+                storesList: viewModel.orderStoreItems(userLocation: locationManager.location),
                 onDone: { newOrderType, newStoreName, newPickupOption, newAddress, newWhen in
                     selectedOrderType = newOrderType
                     selectedStoreName = newStoreName
@@ -265,6 +275,57 @@ struct HomeView: View {
                 currentIsGuest = saved
             } else {
                 currentIsGuest = isGuest
+            }
+            
+            // Trigger location permission popup on HomeView if not yet determined
+            if locationManager.authorizationStatus == .notDetermined {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    locationManager.requestLocationPermission()
+                }
+            } else if locationManager.authorizationStatus == .authorizedWhenInUse || locationManager.authorizationStatus == .authorizedAlways {
+                locationManager.startLocationUpdates()
+                
+                // Fetch nearby restaurants if location is already available
+                if let loc = locationManager.location, !hasFetchedNearbyRestaurants, !isFetchingNearbyRestaurants {
+                    isFetchingNearbyRestaurants = true
+                    Task {
+                        await viewModel.fetchNearbyResturants(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude, radius: 25.0)
+                        isFetchingNearbyRestaurants = false
+                        hasFetchedNearbyRestaurants = true
+                    }
+                }
+            }
+        }
+        .onReceive(locationManager.$location.compactMap { $0 }) { newLocation in
+            let lat = newLocation.coordinate.latitude
+            let lon = newLocation.coordinate.longitude
+            LSLogger.debug("HomeView active user coordinates: (\(lat), \(lon))")
+            
+            guard !hasFetchedNearbyRestaurants, !isFetchingNearbyRestaurants else {
+                return
+            }
+            
+            isFetchingNearbyRestaurants = true
+            Task {
+                await viewModel.fetchNearbyResturants(latitude: lat, longitude: lon, radius: 25.0)
+                isFetchingNearbyRestaurants = false
+                hasFetchedNearbyRestaurants = true
+            }
+        }
+        .onReceive(viewModel.$nearbyResturants) { restaurants in
+            if let nearest = restaurants.first {
+                let nearestStoreName = nearest.displayName
+                LSLogger.info("HomeView setting nearest store to: \(nearestStoreName)")
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    selectedStoreName = nearestStoreName
+                }
+            }
+        }
+        .onReceive(locationManager.$currentAddress) { detectedAddress in
+            if !detectedAddress.isEmpty && (deliveryAddress == "Add a delivery address" || deliveryAddress.isEmpty) {
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    deliveryAddress = detectedAddress
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .userLoggedOutNotification)) { _ in
@@ -579,6 +640,9 @@ struct HomeView: View {
                 // MARK: Pickup Rows
                 // 1. In-Store Pickup Row
                 Button(action: {
+                    if locationManager.authorizationStatus == .notDetermined {
+                        locationManager.requestLocationPermission()
+                    }
                     orderSetupInitialTab = 0
                     orderSetupAutoScrollToWhen = false
                     showOrderSetup = true
@@ -654,6 +718,9 @@ struct HomeView: View {
                 // MARK: Delivery Rows (Matching Snapshot 1)
                 // 1. Delivering From Row
                 Button(action: {
+                    if locationManager.authorizationStatus == .notDetermined {
+                        locationManager.requestLocationPermission()
+                    }
                     orderSetupInitialTab = 1
                     orderSetupAutoScrollToWhen = false
                     showOrderSetup = true
@@ -690,6 +757,9 @@ struct HomeView: View {
                 
                 // 2. Deliver To Address Row
                 Button(action: {
+                    if locationManager.authorizationStatus == .notDetermined {
+                        locationManager.requestLocationPermission()
+                    }
                     orderSetupInitialTab = 1
                     orderSetupAutoScrollToWhen = false
                     showOrderSetup = true

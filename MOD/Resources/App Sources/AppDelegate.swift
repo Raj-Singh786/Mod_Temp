@@ -17,7 +17,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         IQKeyboardManager.shared.isEnabled = true
         UIButton.appearance().tintColor = AppColor.button_red
-        sleep(3)
+        
+        // Start centralized network reachability monitoring
+        NetworkMonitor.shared.startMonitoring()
+        
         // Override point for customization after application launch.
         return true
     }

@@ -88,6 +88,7 @@ struct OrderSetupView: View {
     var currentDeliveryAddress: String = "Add a delivery address"
     var currentPickupOption: String = "In-store pickup"
     var currentWhenText: String = "ASAP unavailable"
+    var dynamicStores: [OrderStoreItem] = []
     
     var onDone: ((_ orderType: Int, _ storeName: String, _ pickupOption: String, _ address: String, _ when: String) -> Void)? = nil
     
@@ -191,6 +192,24 @@ struct OrderSetupView: View {
     // MARK: - Store List
     
     private var stores: [OrderStoreItem] {
+        if !dynamicStores.isEmpty {
+            return dynamicStores
+        }
+        return fallbackStores
+    }
+    
+    private var displayedStores: [OrderStoreItem] {
+        let list = stores
+        let query = searchZipCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return list }
+        return list.filter {
+            $0.name.lowercased().contains(query) ||
+            $0.cityState.lowercased().contains(query) ||
+            $0.address.lowercased().contains(query)
+        }
+    }
+    
+    private var fallbackStores: [OrderStoreItem] {
         [
             OrderStoreItem(
                 id: "1",
@@ -283,6 +302,7 @@ struct OrderSetupView: View {
         currentDeliveryAddress: String = "Add a delivery address",
         currentPickupOption: String = "In-store pickup",
         currentWhenText: String = "ASAP unavailable",
+        storesList: [OrderStoreItem] = [],
         onDone: ((_ orderType: Int, _ storeName: String, _ pickupOption: String, _ address: String, _ when: String) -> Void)? = nil
     ) {
         self.initialOrderType = initialOrderType
@@ -291,11 +311,22 @@ struct OrderSetupView: View {
         self.currentDeliveryAddress = currentDeliveryAddress
         self.currentPickupOption = currentPickupOption
         self.currentWhenText = currentWhenText
+        self.dynamicStores = storesList
         self.onDone = onDone
         
         _selectedOrderType = State(initialValue: initialOrderType)
         _deliveryStreetAddress = State(initialValue: currentDeliveryAddress == "Add a delivery address" ? "" : currentDeliveryAddress)
         _isScheduleExpanded = State(initialValue: autoScrollToWhen)
+        
+        // Auto-select nearest store (on top of list) or match current store
+        let listToMatch = !storesList.isEmpty ? storesList : []
+        if let matched = listToMatch.first(where: { currentStoreName.contains($0.name) }) {
+            _selectedStoreId = State(initialValue: matched.id)
+        } else if let nearest = listToMatch.first {
+            _selectedStoreId = State(initialValue: nearest.id)
+        } else {
+            _selectedStoreId = State(initialValue: "1")
+        }
     }
     
     // MARK: - Body
@@ -355,9 +386,12 @@ struct OrderSetupView: View {
             bottomActionBar
         }
         .onAppear {
-            // Match current store
-            if let matched = stores.first(where: { currentStoreName.contains($0.name) }) {
+            let activeStores = stores
+            // Match current store or auto-select the most nearest store (first item in list)
+            if let matched = activeStores.first(where: { currentStoreName.contains($0.name) }) {
                 selectedStoreId = matched.id
+            } else if let nearest = activeStores.first {
+                selectedStoreId = nearest.id
             }
             // Match current pickup option
             if let opt = pickupOptions.first(where: { $0.title == currentPickupOption }) {
@@ -529,7 +563,9 @@ struct OrderSetupView: View {
             Button(action: {
                 withAnimation {
                     isLocationFilterActive = true
-                    selectedStoreId = "1"
+                    if let nearest = stores.first {
+                        selectedStoreId = nearest.id
+                    }
                 }
             }) {
                 HStack(spacing: 8) {
@@ -563,11 +599,11 @@ struct OrderSetupView: View {
                             Text("Nearest to")
                                 .font(.barlowRegular(size: 12.5))
                                 .foregroundColor(Color(red: 0x2C / 255.0, green: 0x5D / 255.0, blue: 0x6E / 255.0))
-                            Text("Current location (simulated:")
+                            Text("Current location:")
                                 .font(.barlowBold(size: 12.5))
                                 .foregroundColor(Color(red: 0x2C / 255.0, green: 0x5D / 255.0, blue: 0x6E / 255.0))
                         }
-                        Text("Capitol Hill, Seattle)")
+                        Text(stores.first?.displayName ?? currentStoreName)
                             .font(.barlowBold(size: 12.5))
                             .foregroundColor(Color(red: 0x2C / 255.0, green: 0x5D / 255.0, blue: 0x6E / 255.0))
                     }
@@ -596,7 +632,7 @@ struct OrderSetupView: View {
             
             // Stores List
             VStack(spacing: 12) {
-                ForEach(stores) { store in
+                ForEach(displayedStores) { store in
                     storeCardView(store: store)
                 }
             }

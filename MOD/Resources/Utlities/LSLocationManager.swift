@@ -10,79 +10,164 @@ import UIKit
 import CoreLocation
 import Combine
 
-class LSLocationManager: NSObject, CLLocationManagerDelegate  {
-    var locationManager: CLLocationManager?
-    var locationTimer: Timer?
-    let locationFileName = "locations.txt"
+final class LSLocationManager: NSObject, ObservableObject, CLLocationManagerDelegate {
+    
+    // MARK: - Singleton
+    static let shared = LSLocationManager()
+    
+    // MARK: - CoreLocation Manager
+    private let locationManager = CLLocationManager()
+    private let geocoder = CLGeocoder()
+    
+    // MARK: - Published Properties for SwiftUI Views
     @Published var location: CLLocation? = nil
-
-    override init() {
+    @Published var authorizationStatus: CLAuthorizationStatus = .notDetermined
+    @Published var currentPlacemark: CLPlacemark? = nil
+    @Published var currentAddress: String = ""
+    @Published var currentCityState: String = ""
+    @Published var isUpdatingLocation: Bool = false
+    
+    // MARK: - Init
+    override private init() {
         super.init()
-        locationManager = CLLocationManager()
-        locationManager?.delegate = self
-        locationManager?.requestAlwaysAuthorization() // Requesting Always authorization
-        locationManager?.desiredAccuracy = kCLLocationAccuracyBest
-        startLocationUpdates()
-        print("LocationManager initialized")
+        locationManager.delegate = self
+        locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        locationManager.distanceFilter = 50 // Updates every 50 meters to preserve battery
+        authorizationStatus = locationManager.authorizationStatus
+        LSLogger.info("LSLocationManager initialized with status: \(authorizationStatus.rawValue)")
     }
-
+    
+    // MARK: - Public API
+    
+    /// Request When-In-Use Location permission (recommended by Apple HIG)
+    func requestLocationPermission() {
+        LSLogger.info("Requesting when-in-use location authorization...")
+        locationManager.requestWhenInUseAuthorization()
+    }
+    
+    /// Start receiving continuous location updates
     func startLocationUpdates() {
-        locationTimer = Timer.scheduledTimer(timeInterval: 6.0, target: self, selector: #selector(requestLocation), userInfo: nil, repeats: true)
-    }
-
-    @objc func requestLocation() {
-        locationManager?.requestLocation()
-    }
-
-    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        print("didUpdateLocations called")
-        if let location = locations.last {
-            print("New location: \(location.coordinate.latitude), \(location.coordinate.longitude)")
-            self.location = location
-            saveLocationToFile(location: location)
+        guard CLLocationManager.locationServicesEnabled() else {
+            LSLogger.warning("Location services are disabled on device")
+            return
         }
-    }
-
-    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        print("Failed to get location: \(error.localizedDescription)")
-    }
-
-    func saveLocationToFile(location: CLLocation) {
-        let locationString = "Latitude: \(location.coordinate.latitude), Longitude: \(location.coordinate.longitude), Timestamp: \(location.timestamp)\n"
-        let filePath = getDocumentsDirectory().appendingPathComponent(locationFileName)
-
-        do {
-            if FileManager.default.fileExists(atPath: filePath.path) {
-                let fileHandle = try FileHandle(forWritingTo: filePath)
-                fileHandle.seekToEndOfFile()
-                if let data = locationString.data(using: .utf8) {
-                    fileHandle.write(data)
-                }
-                fileHandle.closeFile()
-            } else {
-                try locationString.write(to: filePath, atomically: true, encoding: .utf8)
-            }
-            print("Location saved to file")
-        } catch {
-            print("Error writing to file: \(error)")
+        
+        guard authorizationStatus == .authorizedWhenInUse || authorizationStatus == .authorizedAlways else {
+            LSLogger.warning("Cannot start location updates; authorization status is \(authorizationStatus.rawValue)")
+            return
         }
+        
+        isUpdatingLocation = true
+        locationManager.startUpdatingLocation()
+        LSLogger.info("Started location updates")
     }
-
-    func getDocumentsDirectory() -> URL {
-        let paths = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)
-        return paths[0]
+    
+    /// Request a single one-shot location fix
+    func requestCurrentLocation() {
+        guard CLLocationManager.locationServicesEnabled() else {
+            LSLogger.warning("Location services are disabled on device")
+            return
+        }
+        locationManager.requestLocation()
     }
-
-    func locationManager(_ manager: CLLocationManager, didChangeAuthorization status: CLAuthorizationStatus) {
-        print("Authorization status changed: \(status.rawValue)")
+    
+    /// Stop receiving location updates
+    func stopLocationUpdates() {
+        locationManager.stopUpdatingLocation()
+        isUpdatingLocation = false
+        LSLogger.info("Stopped location updates")
+    }
+    
+    // MARK: - CLLocationManagerDelegate
+    
+    // iOS 14+ authorization change callback
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        DispatchQueue.main.async {
+            self.authorizationStatus = status
+        }
+        LSLogger.info("Location authorization changed: \(status.rawValue)")
+        
         switch status {
-        case .authorizedAlways, .authorizedWhenInUse:
+        case .authorizedWhenInUse, .authorizedAlways:
             startLocationUpdates()
-        default:
-            locationTimer?.invalidate()
-            locationManager?.stopUpdatingLocation()
+        case .denied, .restricted:
+            stopLocationUpdates()
+        case .notDetermined:
+            break
+        @unknown default:
+            break
+        }
+    }
+    
+    // Legacy authorization callback for iOS 13 and earlier
+    func locationManager(_ manager: CLLocationManager, didChangeAuthorization status: CLAuthorizationStatus) {
+        DispatchQueue.main.async {
+            self.authorizationStatus = status
+        }
+        switch status {
+        case .authorizedWhenInUse, .authorizedAlways:
+            startLocationUpdates()
+        case .denied, .restricted:
+            stopLocationUpdates()
+        case .notDetermined:
+            break
+        @unknown default:
+            break
+        }
+    }
+    
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let newLocation = locations.last else { return }
+        
+        // Filter out cached / inaccurate readings
+        if newLocation.horizontalAccuracy < 0 { return }
+        
+        DispatchQueue.main.async {
+            self.location = newLocation
+        }
+        
+        LSLogger.debug("New location: \(newLocation.coordinate.latitude), \(newLocation.coordinate.longitude) (accuracy: \(newLocation.horizontalAccuracy)m)")
+        
+        // Reverse geocode to get city, state and address
+        reverseGeocode(newLocation)
+    }
+    
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        LSLogger.error("Failed to get location: \(error.localizedDescription)")
+    }
+    
+    // MARK: - Reverse Geocoding
+    
+    private func reverseGeocode(_ location: CLLocation) {
+        geocoder.reverseGeocodeLocation(location) { [weak self] placemarks, error in
+            guard let self = self else { return }
+            
+            if let error = error {
+                LSLogger.warning("Reverse geocoding error: \(error.localizedDescription)")
+                return
+            }
+            
+            if let placemark = placemarks?.first {
+                DispatchQueue.main.async {
+                    self.currentPlacemark = placemark
+                    
+                    let streetNumber = placemark.subThoroughfare ?? ""
+                    let streetName = placemark.thoroughfare ?? ""
+                    let street = [streetNumber, streetName].filter { !$0.isEmpty }.joined(separator: " ")
+                    let city = placemark.locality ?? placemark.subLocality ?? ""
+                    let state = placemark.administrativeArea ?? ""
+                    
+                    // "Seattle, WA"
+                    self.currentCityState = [city, state].filter { !$0.isEmpty }.joined(separator: ", ")
+                    
+                    // Full address
+                    let full = [street, city, state].filter { !$0.isEmpty }.joined(separator: ", ")
+                    self.currentAddress = full.isEmpty ? (placemark.name ?? "") : full
+                    
+                    LSLogger.info("Reverse geocoded location: \(self.currentAddress) [\(self.currentCityState)]")
+                }
+            }
         }
     }
 }
-
-

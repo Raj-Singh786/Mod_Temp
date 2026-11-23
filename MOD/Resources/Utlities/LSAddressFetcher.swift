@@ -13,33 +13,43 @@ class GeocoderManager {
     
     private init() {}
 }
+private let addressCacheQueue = DispatchQueue(label: "com.mod.addressCacheQueue", attributes: .concurrent)
 private var addressCache = [Coordinate: String]()
 
 class LSAddressFetcher {
     
     func getAddressFromCoordinates(latitude: CLLocationDegrees, longitude: CLLocationDegrees, completion: @escaping (String?, Error?) -> Void) {
         let coordinate = Coordinate(latitude: latitude, longitude: longitude)
-        if let cachedKey = addressCache.keys.first(where: { $0.latitude == latitude && $0.longitude == longitude }) {
-            if let cachedAddress = addressCache[cachedKey] {
-                print("cachedAddress \(coordinate)= ", cachedAddress)
-                completion(cachedAddress, nil)
-                return
+        
+        var cachedAddress: String?
+        addressCacheQueue.sync {
+            if let cachedKey = addressCache.keys.first(where: { $0.latitude == latitude && $0.longitude == longitude }) {
+                cachedAddress = addressCache[cachedKey]
             }
         }
-            GeocoderManager.shared.reverseGeocodeCoordinate((CLLocationCoordinate2DMake(latitude, longitude))) {
-                (response, error) in
-                if error == nil {
-                    if let gmsAddress = response?.firstResult() {
-                        let address = gmsAddress.lines?.first
-                        addressCache[coordinate] = address
-                        completion(address, nil)
-                    }
-                } else {
-                        completion(nil, error)
-                }
+        
+        if let cached = cachedAddress {
+            LSLogger.debug("Found cached address for (\(latitude), \(longitude)): \(cached)")
+            completion(cached, nil)
+            return
+        }
+        
+        GeocoderManager.shared.reverseGeocodeCoordinate(CLLocationCoordinate2DMake(latitude, longitude)) { (response, error) in
+            if let error = error {
+                LSLogger.warning("Geocoding failed: \(error.localizedDescription)")
+                completion(nil, error)
+                return
             }
+            if let gmsAddress = response?.firstResult(), let address = gmsAddress.lines?.first {
+                addressCacheQueue.async(flags: .barrier) {
+                    addressCache[coordinate] = address
+                }
+                completion(address, nil)
+            } else {
+                completion(nil, nil)
+            }
+        }
     }
-    
 }
 
 struct Coordinate: Hashable {

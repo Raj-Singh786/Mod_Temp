@@ -117,7 +117,6 @@ struct OnboardingView: View {
         let screenWidth = geometry.size.width
         let screenHeight = geometry.size.height
         
-        // Dynamically scaled hero graphic: generous circular disc following the design snap
         let pizzaSize = min(screenWidth * 0.54, screenHeight * 0.26, 215.0)
         let backgroundDiscSize = pizzaSize * 1.55
         
@@ -187,7 +186,7 @@ struct OnboardingView: View {
                             lineWidth: 1.5
                         )
                 )
-                // Layer 1: Ambient warm reddish/coral glow shadow at bottom (matching mockup)
+                // Layer 1: Ambient warm reddish/coral glow shadow at bottom
                 .shadow(
                     color: Color("Button_red").opacity(0.18),
                     radius: 28,
@@ -322,7 +321,7 @@ struct OnboardingView: View {
             handleNextTap()
         }) {
             HStack(spacing: 8) {
-                Text(currentPage == slides.count - 1 ? "NEXT" : "NEXT")
+                Text("NEXT")
                     .font(.oswaldMedium(size: 16))
                     .tracking(1.2)
                 

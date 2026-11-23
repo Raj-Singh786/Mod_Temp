@@ -29,8 +29,8 @@ struct LSAPIEndpoints {
 
     }
 
-    static func userDetails(for userId: String) -> String {
-        return ""
+    static func findNearbyResturants() -> String {
+        return "restaurants/near"
     }
         
     
