@@ -17,6 +17,12 @@ final class HomeViewModel: ObservableObject {
     @Published var isLoading: Bool = false
     @Published var errorMessage: String?
     
+    
+    
+    @Published var menu: MenuResponse?
+    @Published var isMenuLoading = false
+    @Published private(set) var menuResturentId: String?
+    
     // MARK: - Computed Properties
     
     /// Returns the most nearest restaurant (index 0 after sorting)
@@ -92,6 +98,62 @@ final class HomeViewModel: ObservableObject {
             LSLogger.error("Nearby Restaurants API Error: \(error.localizedDescription)")
         }
     }
+    
+    
+    
+    func fetchMenu(for resturentId: String) async {
+        guard !isMenuLoading else { return }
+
+        let trimmedId = resturentId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedId.isEmpty else {
+            errorMessage = "Invalid restaurant."
+            return
+        }
+
+        isMenuLoading = true
+        errorMessage = nil
+
+        defer {
+            isMenuLoading = false
+        }
+
+        do {
+            let response: MenuResponse = try await LSNetworkManager.shared.get(
+                LSAPIEndpoints.fetchMenuByResturentId(for: trimmedId),
+                parameters: nil,
+                apiType: .olo,
+                requiresAuth: false
+            )
+
+            // Ignore the result if the task was cancelled (e.g. user left the screen)
+            guard !Task.isCancelled else { return }
+
+            menu = response
+            menuResturentId = trimmedId
+
+            let categoryCount = response.categories?.count ?? 0
+            let productCount = response.categories?.reduce(0) { $0 + ($1.products?.count ?? 0) } ?? 0
+            LSLogger.info("Menu loaded for restaurant \(trimmedId): \(categoryCount) categories, \(productCount) products")
+        } catch is CancellationError {
+            return
+        } catch {
+            if let networkError = error as? LSNetworkError {
+                errorMessage = networkError.customerDisplayMessage
+                LSLogger.error("Menu API Error: status=\(networkError.statusCode.map(String.init) ?? "n/a"), OLO num=\(networkError.oloErrorNumber.map(String.init) ?? "none")")
+            } else if let urlError = error as? URLError, urlError.code == .notConnectedToInternet {
+                errorMessage = "No internet connection."
+                LSLogger.error("Menu API Error: offline")
+            } else {
+                errorMessage = error.localizedDescription
+                LSLogger.error("Menu API Error: \(error.localizedDescription)")
+            }
+        }
+    }
+    
+    
+    
+    
+    
     
     // MARK: - Mapper Helper for OrderSetupView
     

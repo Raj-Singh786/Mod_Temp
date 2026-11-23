@@ -35,8 +35,8 @@ struct LSAPIEndpoints {
         
     
     
-    static func eventsBytripId(for tripId: String) -> String {
-        return ""
+    static func fetchMenuByResturentId(for resturentId: String) -> String {
+        return "restaurants/{restaurant_id}/menu"
     }
     
     static func allEventsByUserId(for driverId: String) -> String {
