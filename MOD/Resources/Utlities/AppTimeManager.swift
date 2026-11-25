@@ -147,27 +147,33 @@ final class AppTimeManager: ObservableObject {
     }
     
     /// Generates dynamic schedule dates starting from Today in the active timezone
+    /// Generates dynamic schedule dates starting from Today in the given timezone
     func generateScheduleDates(count: Int = 4, for tz: TimeZone? = nil) -> [OrderScheduleDateItem] {
         let target = tz ?? currentDeviceTimeZone
-        var calendar = Calendar(identifier: .gregorian)
+
+        var calendar = Foundation.Calendar(identifier: .gregorian)
         calendar.timeZone = target
+
+        // One formatter, created once and reused for every row
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = target
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.dateFormat = "EEE M/d"
+
         let now = Date()
         var items: [OrderScheduleDateItem] = []
-        
+
         for i in 0..<count {
             guard let date = calendar.date(byAdding: .day, value: i, to: now) else { continue }
+
             let title: String
-            if i == 0 {
-                title = "Today"
-            } else if i == 1 {
-                title = "Tomorrow"
-            } else {
-                let formatter = DateFormatter()
-                formatter.timeZone = target
-                formatter.locale = Locale(identifier: "en_US")
-                formatter.dateFormat = "EEE M/d"
-                title = formatter.string(from: date)
+            switch i {
+            case 0:  title = "Today"
+            case 1:  title = "Tomorrow"
+            default: title = formatter.string(from: date)   // e.g. "Fri 11/21"
             }
+
             items.append(OrderScheduleDateItem(id: i, title: title, subtitle: "58 times"))
         }
         return items

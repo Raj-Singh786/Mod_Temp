@@ -58,13 +58,28 @@ struct SauceOption: Identifiable, Hashable {
     let name: String
     let baseCalories: Int
     let dotColor: Color
+    var imageName: String? = nil
     var isNoSauce: Bool = false
+    
+    var assetImageName: String? {
+        if let custom = imageName, !custom.isEmpty { return custom }
+        let lower = name.lowercased()
+        if lower.contains("spicy tomato") { return "red" }
+        if lower.contains("tomato") { return "tomato" }
+        if lower.contains("alfredo") { return "Cream" }
+        if lower.contains("bbq") { return "BBQ" }
+        if lower.contains("buffalo") { return "red" }
+        if lower.contains("pesto") { return "pesto" }
+        if lower.contains("garlic") { return "gc" }
+        if lower.contains("olive oil") { return "oil" }
+        return nil
+    }
 }
 
 // MARK: - Topping Category Enum
 
 enum ToppingCategory: String, CaseIterable, Identifiable {
-    case cheese = "CHEESES"
+    case cheese = "CHEESE"
     case meat = "MEATS"
     case veggie = "VEGGIES & MORE"
     case finish = "FINISHES (AFTER BAKE)"
@@ -89,6 +104,7 @@ struct CustomizableTopping: Identifiable, Hashable {
     let category: ToppingCategory
     let baseCalories: Int
     let dotColor: Color
+    var imageName: String? = nil
     var isSelected: Bool = false
     var portion: ToppingPortion = .whole
     var amount: ToppingAmount = .regular
@@ -97,6 +113,63 @@ struct CustomizableTopping: Identifiable, Hashable {
         guard isSelected else { return 0 }
         let raw = Double(baseCalories) * portion.calorieMultiplier * amount.calorieMultiplier
         return Int(round(raw))
+    }
+    
+    var assetImageName: String? {
+        if let custom = imageName, !custom.isEmpty { return custom }
+        let lower = name.lowercased()
+        
+        // Cheeses
+        if lower.contains("mozzarella") { return "moz" }
+        if lower.contains("asiago") { return "as" }
+        if lower.contains("parmesan") { return "farm" }
+        if lower.contains("cheddar") { return "ch" }
+        if lower.contains("feta") { return "fe" }
+        if lower.contains("gorgonzola") { return "gonz" }
+        if lower.contains("ricotta") { return "rico" }
+        if lower.contains("dairy-free") || lower.contains("plant-based cheese") { return "plantCH" }
+        
+        // Meats
+        if lower.contains("pepperoni") { return "per" }
+        if lower.contains("italian sausage") { return "ISas" }
+        if lower.contains("chicken sausage") { return "suS" }
+        if lower.contains("canadian bacon") { return "CB" }
+        if lower.contains("bacon") { return "Bac" }
+        if lower.contains("grilled chicken") || lower.contains("chicken") { return "chicken" }
+        if lower.contains("salami") { return "Saucisson sec" }
+        if lower.contains("plant-based sausage") { return "plantC" }
+        
+        // Veggies
+        if lower.contains("red onion") { return "Red Onion" }
+        if lower.contains("kalamata") || lower.contains("black olive") { return "Black Olives" }
+        if lower.contains("roasted red pepper") { return "Red Pepper Roasted" }
+        if lower.contains("mushroom") { return "Mushroom" }
+        if lower.contains("garlic") { return "Garlic Roasted" }
+        if lower.contains("spinach") { return "Spinach" }
+        if lower.contains("tomato") { return "Tomato Sliced" }
+        if lower.contains("jalape") { return "Jalapeños" }
+        if lower.contains("pineapple") { return "Pineapple" }
+        if lower.contains("broccoli") { return "Broccoli" }
+        if lower.contains("basil") { return "Basil" }
+        if lower.contains("corn") { return "Corn Roasted" }
+        if lower.contains("arugula") { return "Arugula" }
+        if lower.contains("green pepper") { return "Green Bell Peppers" }
+        if lower.contains("artichoke") { return "Arugula" }
+        if lower.contains("mama lil") { return "Mama Lil's Sweet Hot Peppas" }
+        
+        // Finishes
+        if lower.contains("balsamic") { return "Balsamic Fig Glaze" }
+        if lower.contains("honey") { return "Mike's Hot Honey" }
+        if lower.contains("bbq") { return "BBQ" }
+        if lower.contains("buffalo") { return "red" }
+        if lower.contains("pesto") { return "pesto" }
+        if lower.contains("ranch") { return "Ranch" }
+        if lower.contains("sri-racha") || lower.contains("sriracha") { return "Sriracha" }
+        if lower.contains("pepper flakes") { return "Crushed Red Pepper Flakes" }
+        if lower.contains("salt") { return "Sea Salt & Pepper" }
+        if lower.contains("oregano") { return "Oregano" }
+        
+        return nil
     }
 }
 
@@ -347,17 +420,17 @@ struct MenuCustomizationView: View {
         CustomizableTopping(id: "c5", name: "Feta", category: .cheese, baseCalories: 80, dotColor: Color(red: 0xF9 / 255.0, green: 0xF7 / 255.0, blue: 0xF0 / 255.0)),
         CustomizableTopping(id: "c6", name: "Gorgonzola", category: .cheese, baseCalories: 100, dotColor: Color(red: 0xDA / 255.0, green: 0xE5 / 255.0, blue: 0xD6 / 255.0)),
         CustomizableTopping(id: "c7", name: "Ricotta", category: .cheese, baseCalories: 90, dotColor: Color.white),
-        CustomizableTopping(id: "c8", name: "Dairy-Free Cheese", category: .cheese, baseCalories: 120, dotColor: Color(red: 0xF8 / 255.0, green: 0xEE / 255.0, blue: 0xC8 / 255.0)),
+        CustomizableTopping(id: "c8", name: "Plant-based cheese", category: .cheese, baseCalories: 120, dotColor: Color(red: 0xF8 / 255.0, green: 0xEE / 255.0, blue: 0xC8 / 255.0)),
         
         // MEATS
         CustomizableTopping(id: "m1", name: "Pepperoni", category: .meat, baseCalories: 120, dotColor: Color("Button_red")),
-        CustomizableTopping(id: "m2", name: "Mild Italian Sausage", category: .meat, baseCalories: 140, dotColor: Color(red: 0x86 / 255.0, green: 0x3E / 255.0, blue: 0x22 / 255.0)),
-        CustomizableTopping(id: "m3", name: "Spicy Chicken Sausage", category: .meat, baseCalories: 110, dotColor: Color(red: 0xB5 / 255.0, green: 0x58 / 255.0, blue: 0x34 / 255.0)),
+        CustomizableTopping(id: "m2", name: "Italian sausage", category: .meat, baseCalories: 140, dotColor: Color(red: 0x86 / 255.0, green: 0x3E / 255.0, blue: 0x22 / 255.0)),
         CustomizableTopping(id: "m4", name: "Bacon", category: .meat, baseCalories: 130, dotColor: Color(red: 0x98 / 255.0, green: 0x30 / 255.0, blue: 0x25 / 255.0)),
-        CustomizableTopping(id: "m5", name: "Canadian Bacon", category: .meat, baseCalories: 80, dotColor: Color(red: 0xDA / 255.0, green: 0x72 / 255.0, blue: 0x76 / 255.0)),
-        CustomizableTopping(id: "m6", name: "Grilled Chicken", category: .meat, baseCalories: 100, dotColor: Color(red: 0xD9 / 255.0, green: 0xB1 / 255.0, blue: 0x82 / 255.0)),
+        CustomizableTopping(id: "m5", name: "Canadian bacon", category: .meat, baseCalories: 80, dotColor: Color(red: 0xDA / 255.0, green: 0x72 / 255.0, blue: 0x76 / 255.0)),
+        CustomizableTopping(id: "m3", name: "Spicy chicken sausage", category: .meat, baseCalories: 110, dotColor: Color(red: 0xB5 / 255.0, green: 0x58 / 255.0, blue: 0x34 / 255.0)),
         CustomizableTopping(id: "m7", name: "Salami", category: .meat, baseCalories: 140, dotColor: Color(red: 0x93 / 255.0, green: 0x35 / 255.0, blue: 0x2B / 255.0)),
-        CustomizableTopping(id: "m8", name: "Plant-Based Sausage", category: .meat, baseCalories: 120, dotColor: Color(red: 0x6E / 255.0, green: 0x4D / 255.0, blue: 0x3E / 255.0)),
+        CustomizableTopping(id: "m8", name: "Plant-based sausage", category: .meat, baseCalories: 120, dotColor: Color(red: 0x6E / 255.0, green: 0x4D / 255.0, blue: 0x3E / 255.0)),
+        CustomizableTopping(id: "m6", name: "Grilled Chicken", category: .meat, baseCalories: 100, dotColor: Color(red: 0xD9 / 255.0, green: 0xB1 / 255.0, blue: 0x82 / 255.0)),
         
         // VEGGIES & MORE
         CustomizableTopping(id: "v1", name: "Artichokes", category: .veggie, baseCalories: 20, dotColor: Color(red: 0x7E / 255.0, green: 0x98 / 255.0, blue: 0x68 / 255.0)),
@@ -1053,7 +1126,7 @@ struct MenuCustomizationView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     
-    // MARK: - 6. Sauce Selection Section (2-Column Box Grid)
+    // MARK: - 6. Sauce Selection Section (3-Column Box Grid)
     
     private var sauceSection: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1062,80 +1135,36 @@ struct MenuCustomizationView: View {
                 .tracking(0.8)
                 .foregroundColor(Color("app_black"))
             
-            let columns = [
-                GridItem(.flexible(), spacing: 10),
-                GridItem(.flexible(), spacing: 10)
-            ]
+            let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
             
             LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(sauceOptions) { sauce in
-                    sauceBox(sauce)
+                    let isSelected = selectedSauceId == sauce.id
+                    ingredientBoxCard(
+                        title: sauce.name,
+                        subtitle: "Included",
+                        isSelected: isSelected,
+                        assetImageName: sauce.assetImageName,
+                        fallbackColor: sauce.dotColor,
+                        isNoSauce: sauce.isNoSauce,
+                        onTap: {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                                selectedSauceId = sauce.id
+                                isCustomBuildActive = true
+                            }
+                        }
+                    )
                 }
             }
             
-            // Bottom Shared Portion & Amount Controls (Directly below sauce boxes)
-            VStack(alignment: .leading, spacing: 8) {
-                // Portion: Left ½ | Whole | Right ½
-                HStack(spacing: 3) {
-                    ForEach(ToppingPortion.allCases) { portion in
-                        let isCurrent = saucePortion == portion
-                        Button(action: {
-                            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                                saucePortion = portion
-                                isCustomBuildActive = true
-                            }
-                        }) {
-                            Text(portion.shortTitle)
-                                .font(isCurrent ? .barlowBold(size: 13) : .barlowSemiBold(size: 13))
-                                .foregroundColor(isCurrent ? Color("Button_red") : Color("app_black"))
-                                .padding(.horizontal, 14)
-                                .frame(height: 32)
-                                .background(
-                                    Capsule()
-                                        .fill(isCurrent ? Color.white : Color.clear)
-                                        .shadow(color: isCurrent ? Color.black.opacity(0.08) : Color.clear, radius: 2, x: 0, y: 1)
-                                )
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                    }
-                }
-                .padding(3)
-                .background(
-                    Capsule()
-                        .fill(Color(red: 0xF3 / 255.0, green: 0xEE / 255.0, blue: 0xE4 / 255.0))
+            // Amount selector directly below the grid when a sauce is selected (and not "No sauce")
+            if let activeSauce = sauceOptions.first(where: { $0.id == selectedSauceId }), !activeSauce.isNoSauce {
+                amountSelectorView(
+                    title: "\(activeSauce.name) amount",
+                    amount: $sauceAmount
                 )
-                
-                // Amount: Light | Regular | Extra
-                HStack(spacing: 3) {
-                    ForEach(ToppingAmount.allCases) { amount in
-                        let isCurrent = sauceAmount == amount
-                        Button(action: {
-                            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                                sauceAmount = amount
-                                isCustomBuildActive = true
-                            }
-                        }) {
-                            Text(amount.rawValue)
-                                .font(isCurrent ? .barlowBold(size: 13) : .barlowSemiBold(size: 13))
-                                .foregroundColor(isCurrent ? Color("Button_red") : Color("app_black"))
-                                .padding(.horizontal, 14)
-                                .frame(height: 32)
-                                .background(
-                                    Capsule()
-                                        .fill(isCurrent ? Color.white : Color.clear)
-                                        .shadow(color: isCurrent ? Color.black.opacity(0.08) : Color.clear, radius: 2, x: 0, y: 1)
-                                )
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                    }
-                }
-                .padding(3)
-                .background(
-                    Capsule()
-                        .fill(Color(red: 0xF3 / 255.0, green: 0xEE / 255.0, blue: 0xE4 / 255.0))
-                )
+                .padding(.top, 4)
             }
-            .padding(.top, 4)
             
             Divider()
                 .background(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0))
@@ -1144,74 +1173,12 @@ struct MenuCustomizationView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     
-    private func sauceBox(_ sauce: SauceOption) -> some View {
-        let isSelected = selectedSauceId == sauce.id
-        
-        return Button(action: {
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                selectedSauceId = sauce.id
-                isCustomBuildActive = true
-            }
-        }) {
-            VStack(spacing: 8) {
-                sauceDotView(for: sauce)
-                
-                Text(sauce.name)
-                    .font(.barlowBold(size: 14))
-                    .foregroundColor(Color("app_black"))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 78)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(isSelected ? Color(red: 0xFD / 255.0, green: 0xF2 / 255.0, blue: 0xF4 / 255.0) : Color.white)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(isSelected ? Color("Button_red") : Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: isSelected ? 1.6 : 1.2)
-            )
-            .shadow(color: Color.black.opacity(0.02), radius: 3, x: 0, y: 1)
-        }
-        .buttonStyle(PlainButtonStyle())
-    }
-    
-    @ViewBuilder
-    private func sauceDotView(for sauce: SauceOption) -> some View {
-        if sauce.isNoSauce {
-            ZStack {
-                Circle()
-                    .stroke(Color(red: 0xD0 / 255.0, green: 0xCA / 255.0, blue: 0xC0 / 255.0), lineWidth: 1.5)
-                    .frame(width: 26, height: 26)
-                
-                ForEach([-6, 0, 6], id: \.self) { offset in
-                    Rectangle()
-                        .fill(Color(red: 0xD0 / 255.0, green: 0xCA / 255.0, blue: 0xC0 / 255.0))
-                        .frame(width: 1.5, height: 26)
-                        .rotationEffect(.degrees(45))
-                        .offset(x: CGFloat(offset))
-                }
-            }
-            .frame(width: 26, height: 26)
-            .clipShape(Circle())
-        } else {
-            ZStack {
-                Circle()
-                    .stroke(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: 1.5)
-                    .frame(width: 26, height: 26)
-                
-                Circle()
-                    .fill(sauce.dotColor)
-                    .frame(width: 20, height: 20)
-            }
-        }
-    }
-    
-    // MARK: - 7. Toppings Category Section
+    // MARK: - 7. Toppings Category Section (3-Column Box Grid)
     
     private func categorySection(_ category: ToppingCategory) -> some View {
         let categoryToppings = toppings.filter { $0.category == category }
+        let selectedToppings = categoryToppings.filter { $0.isSelected }
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
         
         return VStack(alignment: .leading, spacing: 12) {
             // Category Header Row
@@ -1231,193 +1198,202 @@ struct MenuCustomizationView: View {
                 Spacer()
             }
             
-            // Topping List / Cells
-            VStack(spacing: 8) {
+            // 3-Column Boxes Grid
+            LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(categoryToppings) { topping in
-                    toppingCell(topping)
+                    let isSelected = topping.isSelected
+                    ingredientBoxCard(
+                        title: topping.name,
+                        subtitle: "Included",
+                        isSelected: isSelected,
+                        assetImageName: topping.assetImageName,
+                        fallbackColor: topping.dotColor,
+                        isNoSauce: false,
+                        onTap: {
+                            guard let idx = toppings.firstIndex(where: { $0.id == topping.id }) else { return }
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) {
+                                toppings[idx].isSelected.toggle()
+                                isCustomBuildActive = true
+                            }
+                        }
+                    )
                 }
             }
-            .frame(maxWidth: .infinity)
+            
+            // Amount rows directly below the grid for all selected toppings in this category
+            if !selectedToppings.isEmpty {
+                VStack(spacing: 8) {
+                    ForEach(selectedToppings) { topping in
+                        if let idx = toppings.firstIndex(where: { $0.id == topping.id }) {
+                            amountSelectorView(
+                                title: topping.name,
+                                amount: $toppings[idx].amount
+                            )
+                        }
+                    }
+                }
+                .padding(.top, 4)
+            }
+            
+            Divider()
+                .background(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0))
+                .padding(.top, 6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     
-    // MARK: - Topping Cell (Expandable with Portion & Amount)
+    // MARK: - Ingredient Box Card (Unified for Sauces & Toppings)
     
-    private func toppingCell(_ topping: CustomizableTopping) -> some View {
-        guard let index = toppings.firstIndex(where: { $0.id == topping.id }) else {
-            return AnyView(EmptyView())
-        }
-        let isSelected = toppings[index].isSelected
-        
-        return AnyView(
-            VStack(alignment: .leading, spacing: 10) {
-                // Main Clickable Cell Row
-                Button(action: {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) {
-                        toppings[index].isSelected.toggle()
-                        isCustomBuildActive = true
-                    }
-                }) {
-                    HStack(spacing: 12) {
-                        // Colored Dot Indicator
+    private func ingredientBoxCard(
+        title: String,
+        subtitle: String = "Included",
+        isSelected: Bool,
+        assetImageName: String?,
+        fallbackColor: Color,
+        isNoSauce: Bool = false,
+        onTap: @escaping () -> Void
+    ) -> some View {
+        Button(action: onTap) {
+            VStack(spacing: 4) {
+                // Ingredient Circular Graphic
+                ZStack {
+                    Circle()
+                        .fill(Color(red: 0xF8 / 255.0, green: 0xF4 / 255.0, blue: 0xEC / 255.0))
+                        .frame(width: 48, height: 48)
+                    
+                    if isNoSauce {
+                        noSauceCircleView
+                    } else if let asset = assetImageName, UIImage(named: asset) != nil {
+                        Image(asset)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 44, height: 44)
+                            .clipShape(Circle())
+                    } else {
                         Circle()
-                            .fill(topping.dotColor)
-                            .frame(width: 14, height: 14)
+                            .fill(fallbackColor)
+                            .frame(width: 30, height: 30)
                             .overlay(Circle().stroke(Color.black.opacity(0.12), lineWidth: 0.8))
-                        
-                        // Topping Name
-                        Text(topping.name)
-                            .font(.barlowSemiBold(size: 14.5))
-                            .foregroundColor(Color("app_black"))
-                            .lineLimit(1)
-                        
-                        Spacer()
-                        
-                        // Calorie Display (Shows exact calories added!)
-                        if isSelected {
-                            Text("+\(toppings[index].calculatedCalories) cal")
-                                .font(.barlowBold(size: 13))
-                                .foregroundColor(Color("Button_red"))
-                                .lineLimit(1)
-                        } else {
-                            Text("+\(topping.baseCalories) cal")
-                                .font(.barlowRegular(size: 12.5))
-                                .foregroundColor(Color("text_gary"))
-                                .lineLimit(1)
-                        }
-                        
-                        // Selection Badge / Add Icon
-                        ZStack {
-                            if isSelected {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(Color("Button_red"))
-                                    .frame(width: 26, height: 26)
-                                
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundColor(.white)
-                            } else {
-                                Circle()
-                                    .fill(Color(red: 0xF3 / 255.0, green: 0xEE / 255.0, blue: 0xE4 / 255.0))
-                                    .frame(width: 26, height: 26)
-                                
-                                Image(systemName: "plus")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundColor(Color("app_black"))
-                            }
-                        }
                     }
                 }
-                .buttonStyle(PlainButtonStyle())
+                .padding(.top, 12)
                 
-                // Expanded Controls: Portion & Amount (Visible when selected)
-                if isSelected {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Divider()
-                            .background(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0))
-                            .padding(.vertical, 2)
-                        
-                        // 1. Portion Row: Left (½) | Whole | Right (½)
-                        HStack(spacing: 8) {
-                            Text("Portion:")
-                                .font(.barlowMedium(size: 12))
-                                .foregroundColor(Color("text_gary"))
-                                .frame(width: 48, alignment: .leading)
-                            
-                            HStack(spacing: 3) {
-                                ForEach(ToppingPortion.allCases) { portion in
-                                    portionButton(portion: portion, index: index)
-                                }
-                            }
-                            .padding(2)
-                            .background(
-                                Capsule()
-                                    .fill(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0))
-                            )
-                        }
-                        
-                        // 2. Amount Row: Light | Regular | Extra
-                        HStack(spacing: 8) {
-                            Text("Amount:")
-                                .font(.barlowMedium(size: 12))
-                                .foregroundColor(Color("text_gary"))
-                                .frame(width: 48, alignment: .leading)
-                            
-                            HStack(spacing: 3) {
-                                ForEach(ToppingAmount.allCases) { amount in
-                                    amountButton(amount: amount, index: index)
-                                }
-                            }
-                            .padding(2)
-                            .background(
-                                Capsule()
-                                    .fill(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0))
-                            )
-                        }
-                    }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                }
+                // Name
+                Text(title)
+                    .font(.barlowBold(size: 13))
+                    .foregroundColor(Color("app_black"))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                    .frame(height: 32)
+                    .padding(.horizontal, 4)
+                
+                // Subtitle (e.g. "Included")
+                Text(subtitle)
+                    .font(.barlowRegular(size: 11.5))
+                    .foregroundColor(Color("text_gary"))
+                    .lineLimit(1)
+                    .padding(.bottom, 10)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(isSelected ? Color(red: 0xFD / 255.0, green: 0xF7 / 255.0, blue: 0xF5 / 255.0) : Color.white)
+                    .fill(isSelected ? Color(red: 0xFD / 255.0, green: 0xF2 / 255.0, blue: 0xF4 / 255.0) : Color.white)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(isSelected ? Color("Button_red") : Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: isSelected ? 1.4 : 1.0)
+                    .stroke(
+                        isSelected ? Color("Button_red") : Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDF / 255.0),
+                        lineWidth: isSelected ? 1.8 : 1.2
+                    )
             )
-            .shadow(color: Color.black.opacity(0.02), radius: 3, x: 0, y: 1)
-        )
-    }
-    
-    private func portionButton(portion: ToppingPortion, index: Int) -> some View {
-        let isCurrent = toppings[index].portion == portion
-        
-        return Button(action: {
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                toppings[index].portion = portion
-                isCustomBuildActive = true
+            .overlay(alignment: .topTrailing) {
+                // Top Right Badge (Red Checkmark when selected, + when unselected)
+                ZStack {
+                    if isSelected {
+                        Circle()
+                            .fill(Color("Button_red"))
+                            .frame(width: 20, height: 20)
+                        
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(.white)
+                    } else {
+                        Circle()
+                            .fill(Color(red: 0xF2 / 255.0, green: 0xEE / 255.0, blue: 0xE6 / 255.0))
+                            .frame(width: 20, height: 20)
+                        
+                        Image(systemName: "plus")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(Color(red: 0xBA / 255.0, green: 0xB4 / 255.0, blue: 0xAA / 255.0))
+                    }
+                }
+                .padding(.top, 8)
+                .padding(.trailing, 8)
             }
-        }) {
-            Text(portion.shortTitle)
-                .font(.barlowSemiBold(size: 12))
-                .foregroundColor(isCurrent ? Color("Button_red") : Color("app_black"))
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(
-                    Capsule()
-                        .fill(isCurrent ? Color.white : Color.clear)
-                        .shadow(color: isCurrent ? Color.black.opacity(0.06) : Color.clear, radius: 2, x: 0, y: 1)
-                )
+            .shadow(color: isSelected ? Color("Button_red").opacity(0.08) : Color.black.opacity(0.02), radius: 3, x: 0, y: 1)
         }
         .buttonStyle(PlainButtonStyle())
     }
     
-    private func amountButton(amount: ToppingAmount, index: Int) -> some View {
-        let isCurrent = toppings[index].amount == amount
-        
-        return Button(action: {
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                toppings[index].amount = amount
-                isCustomBuildActive = true
+    // MARK: - Amount Selector Row (Light | Regular | Extra)
+    
+    private func amountSelectorView(title: String, amount: Binding<ToppingAmount>) -> some View {
+        HStack {
+            Text(title)
+                .font(.barlowMedium(size: 14))
+                .foregroundColor(Color("app_black"))
+            
+            Spacer()
+            
+            HStack(spacing: 2) {
+                ForEach(ToppingAmount.allCases) { opt in
+                    let isCurrent = amount.wrappedValue == opt
+                    Button(action: {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                            amount.wrappedValue = opt
+                            isCustomBuildActive = true
+                        }
+                    }) {
+                        Text(opt.rawValue)
+                            .font(isCurrent ? .barlowSemiBold(size: 12.5) : .barlowRegular(size: 12.5))
+                            .foregroundColor(isCurrent ? Color("Button_red") : Color("app_black"))
+                            .padding(.horizontal, 14)
+                            .frame(height: 28)
+                            .background(
+                                Capsule()
+                                    .fill(isCurrent ? Color.white : Color.clear)
+                                    .shadow(color: isCurrent ? Color.black.opacity(0.08) : Color.clear, radius: 2, x: 0, y: 1)
+                            )
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                }
             }
-        }) {
-            Text(amount.rawValue)
-                .font(.barlowSemiBold(size: 12))
-                .foregroundColor(isCurrent ? Color("Button_red") : Color("app_black"))
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(
-                    Capsule()
-                        .fill(isCurrent ? Color.white : Color.clear)
-                        .shadow(color: isCurrent ? Color.black.opacity(0.06) : Color.clear, radius: 2, x: 0, y: 1)
-                )
+            .padding(3)
+            .background(
+                Capsule()
+                    .fill(Color(red: 0xF2 / 255.0, green: 0xEE / 255.0, blue: 0xE6 / 255.0))
+            )
         }
-        .buttonStyle(PlainButtonStyle())
+        .padding(.vertical, 3)
+    }
+    
+    // MARK: - No Sauce Visual Icon
+    
+    private var noSauceCircleView: some View {
+        ZStack {
+            Circle()
+                .stroke(Color(red: 0xD6 / 255.0, green: 0xCF / 255.0, blue: 0xC3 / 255.0), lineWidth: 1.5)
+                .background(Circle().fill(Color(red: 0xFB / 255.0, green: 0xF8 / 255.0, blue: 0xF3 / 255.0)))
+                .frame(width: 44, height: 44)
+            
+            Rectangle()
+                .fill(Color(red: 0xBA / 255.0, green: 0xB3 / 255.0, blue: 0xA6 / 255.0))
+                .frame(width: 1.5, height: 42)
+                .rotationEffect(.degrees(45))
+        }
+        .frame(width: 44, height: 44)
+        .clipShape(Circle())
     }
     
     // MARK: - 8. Nutrition Facts Table Card

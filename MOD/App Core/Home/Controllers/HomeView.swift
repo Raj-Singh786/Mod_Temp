@@ -226,6 +226,20 @@ struct HomeView: View {
                     }
                     
                     showOrderSetup = false
+                    
+                    // Seamlessly navigate to MenuView upon continuing
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        MenuCoordinator.shared.selectCategoryAndOpenMenu(.all)
+                        switchToTab(1)
+                        if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+                           let rootNav = windowScene.windows.first?.rootViewController as? UINavigationController,
+                           rootNav.viewControllers.first is UITabBarController {
+                            // Active tab is now Menu (Tab 1)
+                        } else {
+                            showMenuView = true
+                        }
+                        onFullMenuTap?()
+                    }
                 }
             )
         }
@@ -438,61 +452,32 @@ struct HomeView: View {
                     .padding(.top, 8)
                     .padding(.horizontal, 20)
                 
-                // Action buttons (a little taller than before)
-                HStack(spacing: 10) {
-                    // Start Your Order
-                    Button(action: {
-                        MenuCoordinator.shared.selectCategoryAndOpenMenu(.all)
-                        showMenuView = true
-                        onStartOrder?()
-                    }) {
-                        HStack(spacing: 6) {
-                            Text("START YOUR ORDER")
-                                .font(.oswaldMedium(size: 13.5))
-                                .tracking(1.0)
-                                .foregroundColor(Color("Button_red"))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                            
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundColor(Color("Button_red"))
-                        }
-                        .padding(.horizontal, 16)
-                        .frame(height: 44)
-                        .background(
-                            Capsule()
-                                .fill(Color.white)
-                        )
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                    
-                    // Build Your Pizza
-                    Button(action: {
-                        if let onBuildPizza = onBuildPizza {
-                            onBuildPizza()
-                        } else {
-                            showBuildYourPizzaHero = true
-                        }
-                    }) {
-                        Text("BUILD YOUR PIZZA")
-                            .font(.oswaldMedium(size: 13.5))
+                // Action button: full-width "Order Now" button with 30pt leading & trailing
+                Button(action: {
+                    showOrderSetup = true
+                    onStartOrder?()
+                }) {
+                    HStack(spacing: 6) {
+                        Text("ORDER NOW")
+                            .font(.oswaldMedium(size: 14))
                             .tracking(1.0)
-                            .foregroundColor(.white)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 16)
-                            .frame(height: 44)
-                            .background(
-                                Capsule()
-                                    .stroke(Color.white.opacity(0.35), lineWidth: 1.2)
-                                    .background(Capsule().fill(Color.white.opacity(0.16)))
-                            )
+                            .foregroundColor(Color("Button_red"))
+                        
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(Color("Button_red"))
                     }
-                    .buttonStyle(PlainButtonStyle())
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(
+                        Capsule()
+                            .fill(Color.white)
+                    )
+                    .shadow(color: Color.black.opacity(0.12), radius: 6, x: 0, y: 3)
                 }
+                .buttonStyle(PlainButtonStyle())
+                .padding(.horizontal, 30)
                 .padding(.top, 16)
-                .padding(.horizontal, 20)
                 .padding(.bottom, 18)
                 
                 // Cream dome + pizza.

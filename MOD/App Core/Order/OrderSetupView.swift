@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import Foundation
 
 // MARK: - Store Model
 
@@ -100,93 +101,83 @@ struct OrderSetupView: View {
     @State private var selectedPickupOptionId: String = "instore"
     @State private var isLocationFilterActive: Bool = true
     @State private var selectedWhenOption: Int = 1 // 0: ASAP, 1: Schedule for later
-    @State private var isScheduleExpanded: Bool = false
-    @State private var selectedDateIndex: Int = 0
-    @State private var selectedSlotId: String = "10:15 AM"
+    @State private var selectedDay: String = "Today"
+    @State private var selectedPickupTime: String = "11:30 AM"
     
     // Delivery Address fields
     @State private var deliveryStreetAddress: String = ""
     @State private var deliveryInstructions: String = "Leave at door"
+    @State private var showNewAddressSheet: Bool = false
+    @State private var showManageAddressesSheet: Bool = false
+    @State private var tempNewAddress: String = ""
+    @State private var tempNewInstructions: String = ""
     
-    // MARK: - Dates List (Dynamic from Store TimeZone)
+    // MARK: - Delivery Address Helper
     
-    private var scheduleDates: [OrderScheduleDateItem] {
-        let activeStoreName = stores.first(where: { $0.id == selectedStoreId })?.name ?? currentStoreName
-        let storeTZ = AppTimeManager.shared.timeZone(forStore: activeStoreName)
-        return AppTime.scheduleDates(for: storeTZ)
+    private var displayAddressText: String {
+        let trimmed = deliveryStreetAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty && trimmed != "Add a delivery address" {
+            return trimmed
+        }
+        return "No saved address yet."
     }
     
-    // MARK: - Morning Slots
+    // MARK: - Estimated Delivery Arrival Time
     
-    private let morningSlots: [OrderTimeSlotItem] = [
-        OrderTimeSlotItem(id: "9:15 AM", startTime: "9:15 AM", endTime: "9:30"),
-        OrderTimeSlotItem(id: "9:30 AM", startTime: "9:30 AM", endTime: "9:45"),
-        OrderTimeSlotItem(id: "9:45 AM", startTime: "9:45 AM", endTime: "10:00"),
-        OrderTimeSlotItem(id: "10:00 AM", startTime: "10:00 AM", endTime: "10:15"),
-        OrderTimeSlotItem(id: "10:15 AM", startTime: "10:15 AM", endTime: "10:30"),
-        OrderTimeSlotItem(id: "10:30 AM", startTime: "10:30 AM", endTime: "10:45"),
-        OrderTimeSlotItem(id: "10:45 AM", startTime: "10:45 AM", endTime: "11:00"),
-        OrderTimeSlotItem(id: "11:00 AM", startTime: "11:00 AM", endTime: "11:15"),
-        OrderTimeSlotItem(id: "11:15 AM", startTime: "11:15 AM", endTime: "11:30"),
-        OrderTimeSlotItem(id: "11:30 AM", startTime: "11:30 AM", endTime: "11:45"),
-        OrderTimeSlotItem(id: "11:45 AM", startTime: "11:45 AM", endTime: "12:00")
-    ]
+    private var arrivalEstimateString: String {
+        let activeStoreName = stores.first(where: { $0.id == selectedStoreId })?.name ?? currentStoreName
+        let storeTZ = AppTimeManager.shared.timeZone(forStore: activeStoreName)
+        let arrivalDate = Date().addingTimeInterval(45 * 60)
+        let formatter = DateFormatter()
+        formatter.timeZone = storeTZ
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.dateFormat = "h:mm a"
+        let timeStr = formatter.string(from: arrivalDate)
+        let abbrev = AppTimeManager.shared.abbreviation(for: storeTZ)
+        return "Arrives around \(timeStr) \(abbrev) if you order now"
+    }
     
-    // MARK: - Afternoon Slots
+    // MARK: - Dynamic Days List (Store TimeZone)
     
-    private let afternoonSlots: [OrderTimeSlotItem] = [
-        OrderTimeSlotItem(id: "12:00 PM", startTime: "12:00 PM", endTime: "12:15"),
-        OrderTimeSlotItem(id: "12:15 PM", startTime: "12:15 PM", endTime: "12:30"),
-        OrderTimeSlotItem(id: "12:30 PM", startTime: "12:30 PM", endTime: "12:45"),
-        OrderTimeSlotItem(id: "12:45 PM", startTime: "12:45 PM", endTime: "1:00"),
-        OrderTimeSlotItem(id: "1:00 PM", startTime: "1:00 PM", endTime: "1:15"),
-        OrderTimeSlotItem(id: "1:15 PM", startTime: "1:15 PM", endTime: "1:30"),
-        OrderTimeSlotItem(id: "1:30 PM", startTime: "1:30 PM", endTime: "1:45"),
-        OrderTimeSlotItem(id: "1:45 PM", startTime: "1:45 PM", endTime: "2:00"),
-        OrderTimeSlotItem(id: "2:00 PM", startTime: "2:00 PM", endTime: "2:15"),
-        OrderTimeSlotItem(id: "2:15 PM", startTime: "2:15 PM", endTime: "2:30"),
-        OrderTimeSlotItem(id: "2:30 PM", startTime: "2:30 PM", endTime: "2:45"),
-        OrderTimeSlotItem(id: "2:45 PM", startTime: "2:45 PM", endTime: "3:00"),
-        OrderTimeSlotItem(id: "3:00 PM", startTime: "3:00 PM", endTime: "3:15"),
-        OrderTimeSlotItem(id: "3:15 PM", startTime: "3:15 PM", endTime: "3:30"),
-        OrderTimeSlotItem(id: "3:30 PM", startTime: "3:30 PM", endTime: "3:45"),
-        OrderTimeSlotItem(id: "3:45 PM", startTime: "3:45 PM", endTime: "4:00"),
-        OrderTimeSlotItem(id: "4:00 PM", startTime: "4:00 PM", endTime: "4:15"),
-        OrderTimeSlotItem(id: "4:15 PM", startTime: "4:15 PM", endTime: "4:30"),
-        OrderTimeSlotItem(id: "4:30 PM", startTime: "4:30 PM", endTime: "4:45"),
-        OrderTimeSlotItem(id: "4:45 PM", startTime: "4:45 PM", endTime: "5:00")
-    ]
+    private var availableDays: [String] {
+        let activeStoreName = stores.first(where: { $0.id == selectedStoreId })?.name ?? currentStoreName
+        let storeTZ = AppTimeManager.shared.timeZone(forStore: activeStoreName)
+        var calendar = Foundation.Calendar(identifier: .gregorian)
+        calendar.timeZone = storeTZ
+        let now = Date()
+        var days: [String] = []
+        for i in 0..<7 {
+            guard let date = calendar.date(byAdding: .day, value: i, to: now) else { continue }
+            if i == 0 {
+                days.append("Today")
+            } else if i == 1 {
+                days.append("Tomorrow")
+            } else {
+                let formatter = DateFormatter()
+                formatter.timeZone = storeTZ
+                formatter.locale = Locale(identifier: "en_US")
+                formatter.dateFormat = "EEE M/d"
+                days.append(formatter.string(from: date))
+            }
+        }
+        return days
+    }
     
-    // MARK: - Evening Slots
+    // MARK: - Pickup Times (15-min intervals)
     
-    private let eveningSlots: [OrderTimeSlotItem] = [
-        OrderTimeSlotItem(id: "5:00 PM", startTime: "5:00 PM", endTime: "5:15"),
-        OrderTimeSlotItem(id: "5:15 PM", startTime: "5:15 PM", endTime: "5:30"),
-        OrderTimeSlotItem(id: "5:30 PM", startTime: "5:30 PM", endTime: "5:45"),
-        OrderTimeSlotItem(id: "5:45 PM", startTime: "5:45 PM", endTime: "6:00"),
-        OrderTimeSlotItem(id: "6:00 PM", startTime: "6:00 PM", endTime: "6:15"),
-        OrderTimeSlotItem(id: "6:15 PM", startTime: "6:15 PM", endTime: "6:30"),
-        OrderTimeSlotItem(id: "6:30 PM", startTime: "6:30 PM", endTime: "6:45"),
-        OrderTimeSlotItem(id: "6:45 PM", startTime: "6:45 PM", endTime: "7:00"),
-        OrderTimeSlotItem(id: "7:00 PM", startTime: "7:00 PM", endTime: "7:15"),
-        OrderTimeSlotItem(id: "7:15 PM", startTime: "7:15 PM", endTime: "7:30"),
-        OrderTimeSlotItem(id: "7:30 PM", startTime: "7:30 PM", endTime: "7:45"),
-        OrderTimeSlotItem(id: "7:45 PM", startTime: "7:45 PM", endTime: "8:00"),
-        OrderTimeSlotItem(id: "8:00 PM", startTime: "8:00 PM", endTime: "8:15"),
-        OrderTimeSlotItem(id: "8:15 PM", startTime: "8:15 PM", endTime: "8:30"),
-        OrderTimeSlotItem(id: "8:30 PM", startTime: "8:30 PM", endTime: "8:45"),
-        OrderTimeSlotItem(id: "8:45 PM", startTime: "8:45 PM", endTime: "9:00"),
-        OrderTimeSlotItem(id: "9:00 PM", startTime: "9:00 PM", endTime: "9:15"),
-        OrderTimeSlotItem(id: "9:15 PM", startTime: "9:15 PM", endTime: "9:30"),
-        OrderTimeSlotItem(id: "9:30 PM", startTime: "9:30 PM", endTime: "9:45"),
-        OrderTimeSlotItem(id: "9:45 PM", startTime: "9:45 PM", endTime: "10:00"),
-        OrderTimeSlotItem(id: "10:00 PM", startTime: "10:00 PM", endTime: "10:15"),
-        OrderTimeSlotItem(id: "10:15 PM", startTime: "10:15 PM", endTime: "10:30"),
-        OrderTimeSlotItem(id: "10:30 PM", startTime: "10:30 PM", endTime: "10:45"),
-        OrderTimeSlotItem(id: "10:45 PM", startTime: "10:45 PM", endTime: "11:00"),
-        OrderTimeSlotItem(id: "11:00 PM", startTime: "11:00 PM", endTime: "11:15"),
-        OrderTimeSlotItem(id: "11:15 PM", startTime: "11:15 PM", endTime: "11:30"),
-        OrderTimeSlotItem(id: "11:30 PM", startTime: "11:30 PM", endTime: "11:45")
+    private let availablePickupTimes: [String] = [
+        "11:30 AM", "11:45 AM",
+        "12:00 PM", "12:15 PM", "12:30 PM", "12:45 PM",
+        "1:00 PM", "1:15 PM", "1:30 PM", "1:45 PM",
+        "2:00 PM", "2:15 PM", "2:30 PM", "2:45 PM",
+        "3:00 PM", "3:15 PM", "3:30 PM", "3:45 PM",
+        "4:00 PM", "4:15 PM", "4:30 PM", "4:45 PM",
+        "5:00 PM", "5:15 PM", "5:30 PM", "5:45 PM",
+        "6:00 PM", "6:15 PM", "6:30 PM", "6:45 PM",
+        "7:00 PM", "7:15 PM", "7:30 PM", "7:45 PM",
+        "8:00 PM", "8:15 PM", "8:30 PM", "8:45 PM",
+        "9:00 PM", "9:15 PM", "9:30 PM", "9:45 PM",
+        "10:00 PM"
     ]
     
     // MARK: - Store List
@@ -278,18 +269,6 @@ struct OrderSetupView: View {
             title: "In-store pickup",
             subtitle: "Grab it from the pickup shelf",
             iconName: "storefront.fill"
-        ),
-        OrderPickupOptionItem(
-            id: "curbside",
-            title: "Curbside pickup",
-            subtitle: "We bring it to your car",
-            iconName: "box.truck"
-        ),
-        OrderPickupOptionItem(
-            id: "drivethru",
-            title: "Drive-thru",
-            subtitle: "Pick up at the window",
-            iconName: "clock"
         )
     ]
     
@@ -316,7 +295,17 @@ struct OrderSetupView: View {
         
         _selectedOrderType = State(initialValue: initialOrderType)
         _deliveryStreetAddress = State(initialValue: currentDeliveryAddress == "Add a delivery address" ? "" : currentDeliveryAddress)
-        _isScheduleExpanded = State(initialValue: autoScrollToWhen)
+        
+        let isASAP = currentWhenText.lowercased().contains("asap") && !currentWhenText.lowercased().contains("unavailable")
+        _selectedWhenOption = State(initialValue: isASAP ? 0 : 1)
+        
+        if currentWhenText.contains("·") && !isASAP {
+            let parts = currentWhenText.components(separatedBy: "·").map { $0.trimmingCharacters(in: .whitespaces) }
+            if parts.count >= 2 {
+                _selectedDay = State(initialValue: parts[0])
+                _selectedPickupTime = State(initialValue: parts[1])
+            }
+        }
         
         // Auto-select nearest store (on top of list) or match current store
         let listToMatch = !storesList.isEmpty ? storesList : []
@@ -371,7 +360,6 @@ struct OrderSetupView: View {
                         selectedOrderType = initialOrderType
                         if autoScrollToWhen {
                             selectedWhenOption = 1
-                            isScheduleExpanded = true
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                                 withAnimation(.easeInOut(duration: 0.4)) {
                                     scrollProxy.scrollTo("when_section", anchor: .top)
@@ -397,6 +385,12 @@ struct OrderSetupView: View {
             if let opt = pickupOptions.first(where: { $0.title == currentPickupOption }) {
                 selectedPickupOptionId = opt.id
             }
+        }
+        .sheet(isPresented: $showNewAddressSheet) {
+            newAddressSheet
+        }
+        .sheet(isPresented: $showManageAddressesSheet) {
+            manageAddressesSheet
         }
     }
     
@@ -875,187 +869,246 @@ struct OrderSetupView: View {
     // MARK: - DELIVERY ADDRESS Section
     
     private var deliveryAddressSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
+            // Header
             Text("DELIVERY ADDRESS")
-                .font(.oswaldBold(size: 16))
+                .font(.oswaldMedium(size: 16))
                 .tracking(0.6)
                 .foregroundColor(Color("app_black"))
             
-            VStack(alignment: .leading, spacing: 10) {
-                // Address input
-                HStack(spacing: 12) {
-                    Image(systemName: "mappin.and.ellipse")
-                        .font(.system(size: 18))
-                        .foregroundColor(Color("Button_red"))
-                    
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Deliver to · Leave at door")
-                            .font(.barlowRegular(size: 12))
-                            .foregroundColor(Color("text_gary"))
-                        
-                        TextField("Enter street address or apartment", text: $deliveryStreetAddress)
-                            .font(.barlowBold(size: 14.5))
-                            .foregroundColor(Color("app_black"))
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.white)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(Color("Button_red"), lineWidth: 1.5)
-                )
-                
-                // Delivery Instruction Chips
-                HStack(spacing: 8) {
-                    ForEach(["Leave at door", "Hand it to me", "Meet outside"], id: \.self) { instruction in
-                        Button(action: {
-                            deliveryInstructions = instruction
-                        }) {
-                            Text(instruction)
-                                .font(.barlowSemiBold(size: 12))
-                                .foregroundColor(deliveryInstructions == instruction ? Color("Button_red") : Color("app_black"))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(
-                                    Capsule()
-                                        .fill(deliveryInstructions == instruction ? Color(red: 0xFF / 255.0, green: 0xFA / 255.0, blue: 0xFA / 255.0) : Color(red: 0xF4 / 255.0, green: 0xEF / 255.0, blue: 0xE6 / 255.0))
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .stroke(deliveryInstructions == instruction ? Color("Button_red") : Color.clear, lineWidth: 1)
-                                )
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                    }
-                }
-                .padding(.top, 2)
-            }
-        }
-    }
-    
-    // MARK: - WHEN Section (Collapsible & Expandable with Time Slots)
-    
-    private func whenSection(scrollProxy: ScrollViewProxy) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // Title dynamically reflects the active store's timezone (USA, UK, Australia, etc.)
-            let activeStoreName = stores.first(where: { $0.id == selectedStoreId })?.name ?? currentStoreName
-            let storeTZ = AppTimeManager.shared.timeZone(forStore: activeStoreName)
-            Text("WHEN · \(AppTimeManager.shared.headerName(for: storeTZ)) STORE TIME")
-                .font(.oswaldMedium(size: 13))
-                .tracking(0.6)
-                .foregroundColor(Color("app_black"))
+            // Subtitle: e.g. "No saved address yet."
+            Text(displayAddressText)
+                .font(.barlowRegular(size: 14))
+                .foregroundColor(Color("text_gary"))
             
-            // Time Segment Switcher
-            HStack(spacing: 0) {
-                // ASAP unavailable
+            // Buttons Row: "+ NEW ADDRESS" & "MANAGE ADDRESSES"
+            HStack(spacing: 16) {
+                // + NEW ADDRESS
                 Button(action: {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                        selectedWhenOption = 0
-                        isScheduleExpanded = false
-                    }
+                    tempNewAddress = ""
+                    tempNewInstructions = ""
+                    showNewAddressSheet = true
                 }) {
-                    Text("ASAP · unavailable now")
-                        .font(.barlowMedium(size: 13))
-                        .foregroundColor(Color("text_gary"))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 38)
-                        .background(
-                            Group {
-                                if selectedWhenOption == 0 && !isScheduleExpanded {
-                                    Capsule()
-                                        .fill(Color.white)
-                                        .shadow(color: Color.black.opacity(0.04), radius: 2, x: 0, y: 1)
-                                } else {
-                                    Color.clear
-                                }
-                            }
-                        )
+                    HStack(spacing: 6) {
+                        Text("+")
+                            .font(.system(size: 14, weight: .medium))
+                        Text("NEW ADDRESS")
+                            .font(.oswaldMedium(size: 13))
+                            .tracking(0.8)
+                    }
+                    .foregroundColor(Color("app_black"))
+                    .padding(.horizontal, 16)
+                    .frame(height: 38)
+                    .background(
+                        Capsule()
+                            .stroke(Color(red: 0xEA / 255.0, green: 0xE6 / 255.0, blue: 0xDE / 255.0), lineWidth: 1)
+                            .background(Capsule().fill(Color.white))
+                    )
                 }
                 .buttonStyle(PlainButtonStyle())
-                .disabled(true)
                 
-                // Schedule for later
+                // MANAGE ADDRESSES
                 Button(action: {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                        selectedWhenOption = 1
-                        isScheduleExpanded = true
-                    }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                        withAnimation(.easeInOut(duration: 0.3)) {
-                            scrollProxy.scrollTo("when_section", anchor: .top)
-                        }
-                    }
+                    showManageAddressesSheet = true
                 }) {
-                    Text("Schedule for later")
-                        .font(.barlowBold(size: 13))
+                    Text("MANAGE ADDRESSES")
+                        .font(.oswaldMedium(size: 13))
+                        .tracking(0.8)
                         .foregroundColor(Color("app_black"))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 38)
-                        .background(
-                            Group {
-                                if selectedWhenOption == 1 && isScheduleExpanded {
-                                    Capsule()
-                                        .fill(Color.white)
-                                        .shadow(color: Color.black.opacity(0.06), radius: 3, x: 0, y: 1)
-                                } else {
-                                    Color.clear
-                                }
-                            }
-                        )
                 }
                 .buttonStyle(PlainButtonStyle())
+                
+                Spacer()
             }
-            .padding(3)
+            .padding(.top, 2)
+            
+            // 1. Leave at door Card
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Leave at door")
+                    .font(.barlowBold(size: 15))
+                    .foregroundColor(Color("app_black"))
+                    .padding(.leading, 26)
+                
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "house")
+                        .font(.system(size: 16))
+                        .foregroundColor(Color("Button_red"))
+                        .frame(width: 16, height: 16)
+                    
+                    Text("Contactless delivery. More delivery options are planned for a later phase.")
+                        .font(.barlowRegular(size: 13))
+                        .foregroundColor(Color("text_gary"))
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                Capsule()
-                    .fill(Color(red: 0xF5 / 255.0, green: 0xEF / 255.0, blue: 0xE6 / 255.0))
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.white)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Color(red: 0xEA / 255.0, green: 0xE6 / 255.0, blue: 0xDE / 255.0), lineWidth: 1)
             )
             
-            // Collapsible Schedule Content (Snap 1 & Snap 2)
-            if isScheduleExpanded {
-                collapsibleScheduleView
-            } else {
-                // Amber Closed Warning Note
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Closed for ASAP orders right now — schedule for later.")
-                        .font(.barlowRegular(size: 12))
-                        .foregroundColor(Color(red: 0x9E / 255.0, green: 0x66 / 255.0, blue: 0x22 / 255.0))
-                    Text("Choose \"Schedule for later\" to pick a time.")
-                        .font(.barlowRegular(size: 12))
-                        .foregroundColor(Color(red: 0x9E / 255.0, green: 0x66 / 255.0, blue: 0x22 / 255.0))
+            // 2. ESTIMATED DELIVERY Card
+            VStack(alignment: .leading, spacing: 12) {
+                // Red Tag
+                Text("ESTIMATED DELIVERY")
+                    .font(.oswaldBold(size: 12.5))
+                    .tracking(0.8)
+                    .foregroundColor(Color("Button_red"))
+                
+                // Approximately 45 minutes
+                Text("APPROXIMATELY 45 MINUTES")
+                    .font(.oswaldMedium(size: 25))
+                    .tracking(0.4)
+                    .foregroundColor(Color("app_black"))
+                
+                // Arrival note
+                Text(arrivalEstimateString)
+                    .font(.barlowRegular(size: 13.5))
+                    .foregroundColor(Color("text_gary"))
+                
+                VStack(spacing: 11) {
+                    // Restaurant preparation
+                    HStack {
+                        HStack(spacing: 8) {
+                            Text("Restaurant preparation")
+                                .font(.barlowRegular(size: 14))
+                                .foregroundColor(Color("app_black"))
+                            
+                            Text("OLO")
+                                .font(.barlowBold(size: 11))
+                                .foregroundColor(Color(red: 0x8A / 255.0, green: 0x7E / 255.0, blue: 0x70 / 255.0))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(
+                                    Capsule()
+                                        .fill(Color(red: 0xF5 / 255.0, green: 0xEF / 255.0, blue: 0xE6 / 255.0))
+                                )
+                        }
+                        
+                        Spacer()
+                        
+                        Text("20 min")
+                            .font(.barlowBold(size: 14))
+                            .foregroundColor(Color("app_black"))
+                    }
+                    
+                    // Courier delivery estimate
+                    HStack {
+                        HStack(spacing: 8) {
+                            Text("Courier delivery estimate")
+                                .font(.barlowRegular(size: 14))
+                                .foregroundColor(Color("app_black"))
+                            
+                            Text("DoorDash")
+                                .font(.barlowBold(size: 11))
+                                .foregroundColor(Color(red: 0x8A / 255.0, green: 0x7E / 255.0, blue: 0x70 / 255.0))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(
+                                    Capsule()
+                                        .fill(Color(red: 0xF5 / 255.0, green: 0xEF / 255.0, blue: 0xE6 / 255.0))
+                                )
+                        }
+                        
+                        Spacer()
+                        
+                        Text("20 min")
+                            .font(.barlowBold(size: 14))
+                            .foregroundColor(Color("app_black"))
+                    }
+                    
+                    // Dispatch & hand-off
+                    HStack {
+                        Text("Dispatch & hand-off")
+                            .font(.barlowRegular(size: 14))
+                            .foregroundColor(Color("app_black"))
+                        
+                        Spacer()
+                        
+                        Text("5 min")
+                            .font(.barlowBold(size: 14))
+                            .foregroundColor(Color("app_black"))
+                    }
                 }
-                .padding(.top, 2)
+                .padding(.top, 4)
+                
+                // Disclaimer caption
+                Text("Simulated integration values for the prototype. Updates when the store, address or store prep time changes.")
+                    .font(.barlowRegular(size: 12))
+                    .foregroundColor(Color("text_gary"))
+                    .lineSpacing(2.5)
+                    .padding(.top, 4)
             }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.white)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Color(red: 0xEA / 255.0, green: 0xE6 / 255.0, blue: 0xDE / 255.0), lineWidth: 1)
+            )
         }
-        .id("when_section")
     }
     
-    // MARK: - Collapsible Schedule View (Snap 1 & Snap 2)
+    // MARK: - WHEN Section
     
-    private var collapsibleScheduleView: some View {
+    private func whenSection(scrollProxy: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            // 1. Next Available Box
+            // Header
+            Text("WHEN WOULD YOU LIKE YOUR ORDER?")
+                .font(.oswaldBold(size: 15))
+                .tracking(0.6)
+                .foregroundColor(Color("app_black"))
+            
+            // 1. ASAP Option Card
+            let isASAPSelected = selectedWhenOption == 0
             Button(action: {
                 withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                    selectedDateIndex = 0
-                    selectedSlotId = "9:15 AM"
+                    selectedWhenOption = 0
                 }
             }) {
-                HStack(spacing: 12) {
-                    Image(systemName: "clock")
-                        .font(.system(size: 18))
-                        .foregroundColor(Color("Button_red"))
+                HStack(alignment: .top, spacing: 14) {
+                    // Radio Circle
+                    ZStack {
+                        Circle()
+                            .stroke(isASAPSelected ? Color("Button_red") : Color.gray.opacity(0.35), lineWidth: 1.6)
+                            .frame(width: 20, height: 20)
+                        
+                        if isASAPSelected {
+                            Circle()
+                                .fill(Color("Button_red"))
+                                .frame(width: 10, height: 10)
+                        }
+                    }
+                    .padding(.top, 2)
                     
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Next available")
-                            .font(.barlowBold(size: 15))
-                            .foregroundColor(Color("app_black"))
-                        Text("\(scheduleDates.first?.title ?? "Today") · 9:15 AM")
-                            .font(.barlowRegular(size: 13))
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Text("ASAP")
+                                .font(.barlowBold(size: 15.5))
+                                .foregroundColor(Color("app_black"))
+                            
+                            Text("Unavailable")
+                                .font(.barlowSemiBold(size: 11.5))
+                                .foregroundColor(Color(red: 0x9E / 255.0, green: 0x66 / 255.0, blue: 0x22 / 255.0))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Capsule()
+                                        .fill(Color(red: 0xFE / 255.0, green: 0xF3 / 255.0, blue: 0xDB / 255.0))
+                                )
+                        }
+                        
+                        Text("Outside ASAP ordering hours.")
+                            .font(.barlowRegular(size: 12.5))
                             .foregroundColor(Color("text_gary"))
                     }
                     
@@ -1064,110 +1117,154 @@ struct OrderSetupView: View {
                 .padding(14)
                 .background(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.white)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(Color.gray.opacity(0.25), lineWidth: 1)
-                        )
+                        .fill(isASAPSelected ? Color(red: 0xFD / 255.0, green: 0xF6 / 255.0, blue: 0xF6 / 255.0) : Color(red: 0xFD / 255.0, green: 0xFA / 255.0, blue: 0xF7 / 255.0))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(isASAPSelected ? Color("Button_red") : Color(red: 0xEA / 255.0, green: 0xE6 / 255.0, blue: 0xDE / 255.0), lineWidth: isASAPSelected ? 1.6 : 1)
                 )
             }
             .buttonStyle(PlainButtonStyle())
             
-            // 2. Dates Horizontal Selector
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(scheduleDates) { dateItem in
-                        let isDateSelected = selectedDateIndex == dateItem.id
-                        
-                        Button(action: {
-                            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                                selectedDateIndex = dateItem.id
-                            }
-                        }) {
-                            VStack(spacing: 3) {
-                                Text(dateItem.title)
-                                    .font(.barlowBold(size: 14.5))
-                                Text(dateItem.subtitle)
-                                    .font(.barlowRegular(size: 12))
-                            }
-                            .foregroundColor(isDateSelected ? .white : Color("app_black"))
-                            .padding(.vertical, 10)
-                            .padding(.horizontal, 16)
-                            .frame(minWidth: 84)
-                            .background(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(isDateSelected ? Color("Button_red") : Color.white)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(isDateSelected ? Color("Button_red") : Color.gray.opacity(0.25), lineWidth: 1)
-                            )
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                    }
+            // 2. Schedule for later Option Card
+            let isScheduleSelected = selectedWhenOption == 1
+            Button(action: {
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                    selectedWhenOption = 1
                 }
-            }
-            .padding(.vertical, 2)
-            
-            // 3. MORNING Slots Grid
-            timeSlotGridSection(title: "MORNING", slots: morningSlots)
-            
-            // 4. AFTERNOON Slots Grid
-            timeSlotGridSection(title: "AFTERNOON", slots: afternoonSlots)
-            
-            // 5. EVENING Slots Grid
-            timeSlotGridSection(title: "EVENING", slots: eveningSlots)
-            
-            // 6. 15-minute windows disclaimer
-            Text("15-minute windows in store time. We hold your time until checkout and recheck it when you pay. Use arrow keys to move between times.")
-                .font(.barlowRegular(size: 12))
-                .foregroundColor(Color("text_gary"))
-                .lineSpacing(3)
-                .padding(.top, 4)
-        }
-        .transition(.opacity.combined(with: .move(edge: .top)))
-    }
-    
-    // MARK: - Time Slot Grid Section
-    
-    private func timeSlotGridSection(title: String, slots: [OrderTimeSlotItem]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.oswaldBold(size: 13))
-                .tracking(0.8)
-                .foregroundColor(Color("text_gary"))
-            
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                ForEach(slots) { slot in
-                    let isSlotSelected = selectedSlotId == slot.id
+            }) {
+                HStack(alignment: .top, spacing: 14) {
+                    // Radio Circle
+                    ZStack {
+                        Circle()
+                            .stroke(isScheduleSelected ? Color("Button_red") : Color.gray.opacity(0.35), lineWidth: 1.6)
+                            .frame(width: 20, height: 20)
+                        
+                        if isScheduleSelected {
+                            Circle()
+                                .fill(Color("Button_red"))
+                                .frame(width: 10, height: 10)
+                        }
+                    }
+                    .padding(.top, 2)
                     
-                    Button(action: {
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                            selectedSlotId = slot.id
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Schedule for later")
+                            .font(.barlowBold(size: 15.5))
+                            .foregroundColor(Color("app_black"))
+                        
+                        Text("Choose a pickup time")
+                            .font(.barlowRegular(size: 12.5))
+                            .foregroundColor(Color("text_gary"))
+                    }
+                    
+                    Spacer()
+                }
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(isScheduleSelected ? Color(red: 0xFD / 255.0, green: 0xF6 / 255.0, blue: 0xF6 / 255.0) : Color.white)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(isScheduleSelected ? Color("Button_red") : Color(red: 0xEA / 255.0, green: 0xE6 / 255.0, blue: 0xDE / 255.0), lineWidth: isScheduleSelected ? 1.6 : 1)
+                )
+            }
+            .buttonStyle(PlainButtonStyle())
+            
+            // 3. Dropdowns & Timezone Note (shown when Schedule for later is selected)
+            if selectedWhenOption == 1 {
+                // Day Dropdown
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Day")
+                        .font(.barlowBold(size: 14.5))
+                        .foregroundColor(Color("app_black"))
+                    
+                    Menu {
+                        ForEach(availableDays, id: \.self) { day in
+                            Button(action: {
+                                selectedDay = day
+                            }) {
+                                HStack {
+                                    Text(day)
+                                    if selectedDay == day {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
                         }
-                    }) {
-                        VStack(spacing: 2) {
-                            Text(slot.startTime)
-                                .font(.barlowBold(size: 13.5))
-                            Text("-\(slot.endTime)")
-                                .font(.barlowRegular(size: 11.5))
+                    } label: {
+                        HStack {
+                            Text(selectedDay)
+                                .font(.barlowMedium(size: 14.5))
+                                .foregroundColor(Color("app_black"))
+                            Spacer()
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(Color("app_black"))
                         }
-                        .foregroundColor(isSlotSelected ? .white : Color("app_black"))
-                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 14)
                         .frame(height: 48)
                         .background(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(isSlotSelected ? Color("Button_red") : Color.white)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(isSlotSelected ? Color("Button_red") : Color.gray.opacity(0.25), lineWidth: isSlotSelected ? 2 : 1)
+                                .stroke(Color.gray.opacity(0.35), lineWidth: 1)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white))
                         )
                     }
                     .buttonStyle(PlainButtonStyle())
                 }
+                
+                // Select pickup time Dropdown
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Select pickup time")
+                        .font(.barlowBold(size: 14.5))
+                        .foregroundColor(Color("app_black"))
+                    
+                    Menu {
+                        ForEach(availablePickupTimes, id: \.self) { time in
+                            Button(action: {
+                                selectedPickupTime = time
+                            }) {
+                                HStack {
+                                    Text(time)
+                                    if selectedPickupTime == time {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Text(selectedPickupTime)
+                                .font(.barlowMedium(size: 14.5))
+                                .foregroundColor(Color("app_black"))
+                            Spacer()
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(Color("app_black"))
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(height: 48)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(Color.gray.opacity(0.35), lineWidth: 1)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white))
+                        )
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                }
+                
+                // Store Timezone Note
+                let activeStoreName = stores.first(where: { $0.id == selectedStoreId })?.name ?? currentStoreName
+                let storeTZ = AppTimeManager.shared.timeZone(forStore: activeStoreName)
+                Text("Times shown in store time (\(storeTZ.identifier)). Only times this store can fulfil are listed — they follow its hours, prep time and ordering cutoff.")
+                    .font(.barlowRegular(size: 12.5))
+                    .foregroundColor(Color("text_gary"))
+                    .lineSpacing(3)
+                    .padding(.top, 4)
             }
         }
+        .id("when_section")
     }
     
     // MARK: - Bottom Action Bar
@@ -1183,12 +1280,8 @@ struct OrderSetupView: View {
                 let chosenAddress = deliveryStreetAddress.isEmpty ? "Add a delivery address" : deliveryStreetAddress
                 
                 let chosenWhen: String
-                if isScheduleExpanded || selectedWhenOption == 1 {
-                    let dateTitle = scheduleDates.indices.contains(selectedDateIndex) ? scheduleDates[selectedDateIndex].title : "Today"
-                    let allSlots = morningSlots + afternoonSlots + eveningSlots
-                    let slotObj = allSlots.first(where: { $0.id == selectedSlotId })
-                    let endTime = slotObj?.endTime
-                    chosenWhen = AppTime.scheduleString(dateTitle: dateTitle, slotStartTime: slotObj?.startTime ?? selectedSlotId, slotEndTime: endTime)
+                if selectedWhenOption == 1 {
+                    chosenWhen = "\(selectedDay) · \(selectedPickupTime)"
                 } else {
                     chosenWhen = selectedOrderType == 0 ? "ASAP · ~15 min" : "ASAP unavailable"
                 }
@@ -1196,7 +1289,7 @@ struct OrderSetupView: View {
                 onDone?(selectedOrderType, chosenStore, chosenPickup, chosenAddress, chosenWhen)
                 dismiss()
             }) {
-                Text("DONE")
+                Text("CONTINUE TO MENU")
                     .font(.oswaldBold(size: 16))
                     .tracking(1.0)
                     .foregroundColor(.white)
@@ -1217,6 +1310,191 @@ struct OrderSetupView: View {
             Color.white
                 .shadow(color: Color.black.opacity(0.06), radius: 8, x: 0, y: -2)
         )
+    }
+    // MARK: - New Address Sheet
+    
+    private var newAddressSheet: some View {
+        NavigationView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("ENTER DELIVERY ADDRESS")
+                    .font(.oswaldBold(size: 16))
+                    .tracking(0.6)
+                    .foregroundColor(Color("app_black"))
+                    .padding(.top, 12)
+                
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Street Address")
+                        .font(.barlowSemiBold(size: 13))
+                        .foregroundColor(Color("app_black"))
+                    
+                    TextField("123 Main St, Apt 4B, City, State ZIP", text: $tempNewAddress)
+                        .font(.barlowRegular(size: 14.5))
+                        .padding(12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(Color.gray.opacity(0.35), lineWidth: 1)
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white))
+                        )
+                }
+                
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Delivery Instructions (Optional)")
+                        .font(.barlowSemiBold(size: 13))
+                        .foregroundColor(Color("app_black"))
+                    
+                    TextField("Buzz 4B. Leave at front door.", text: $tempNewInstructions)
+                        .font(.barlowRegular(size: 14.5))
+                        .padding(12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(Color.gray.opacity(0.35), lineWidth: 1)
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white))
+                        )
+                }
+                
+                Spacer()
+                
+                Button(action: {
+                    let trimmed = tempNewAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { return }
+                    deliveryStreetAddress = trimmed
+                    deliveryInstructions = tempNewInstructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Leave at door" : tempNewInstructions
+                    AddressManager.shared.addAddress(name: "Home", address: trimmed, deliveryInstructions: deliveryInstructions)
+                    showNewAddressSheet = false
+                }) {
+                    Text("SAVE ADDRESS")
+                        .font(.oswaldBold(size: 15))
+                        .tracking(0.8)
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                        .background(
+                            Capsule()
+                                .fill(tempNewAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.gray.opacity(0.4) : Color("Button_red"))
+                        )
+                }
+                .disabled(tempNewAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .buttonStyle(PlainButtonStyle())
+                .padding(.bottom, 16)
+            }
+            .padding(.horizontal, 20)
+            .navigationBarTitle("New Address", displayMode: .inline)
+            .navigationBarItems(trailing: Button("Cancel") {
+                showNewAddressSheet = false
+            })
+        }
+    }
+    
+    // MARK: - Manage Addresses Sheet
+    
+    private var manageAddressesSheet: some View {
+        NavigationView {
+            VStack(alignment: .leading, spacing: 16) {
+                if AddressManager.shared.addresses.isEmpty {
+                    VStack(spacing: 12) {
+                        Spacer()
+                        Image(systemName: "mappin.slash")
+                            .font(.system(size: 36))
+                            .foregroundColor(Color("text_gary"))
+                        Text("No saved addresses yet.")
+                            .font(.barlowMedium(size: 15))
+                            .foregroundColor(Color("text_gary"))
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                } else {
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 12) {
+                            ForEach(AddressManager.shared.addresses) { item in
+                                let isSelected = (deliveryStreetAddress == item.address) || (deliveryStreetAddress.isEmpty && item.isSelected)
+                                
+                                Button(action: {
+                                    deliveryStreetAddress = item.address
+                                    if let inst = item.deliveryInstructions, !inst.isEmpty {
+                                        deliveryInstructions = inst
+                                    }
+                                    AddressManager.shared.selectAddress(id: item.id)
+                                    showManageAddressesSheet = false
+                                }) {
+                                    HStack(alignment: .top, spacing: 12) {
+                                        ZStack {
+                                            Circle()
+                                                .stroke(isSelected ? Color("Button_red") : Color.gray.opacity(0.4), lineWidth: 1.6)
+                                                .frame(width: 18, height: 18)
+                                            if isSelected {
+                                                Circle()
+                                                    .fill(Color("Button_red"))
+                                                    .frame(width: 10, height: 10)
+                                            }
+                                        }
+                                        .padding(.top, 2)
+                                        
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(item.name)
+                                                .font(.barlowBold(size: 14.5))
+                                                .foregroundColor(Color("app_black"))
+                                            Text(item.address)
+                                                .font(.barlowRegular(size: 13))
+                                                .foregroundColor(Color("text_gary"))
+                                            if let inst = item.deliveryInstructions, !inst.isEmpty {
+                                                Text(inst)
+                                                    .font(.barlowRegular(size: 12))
+                                                    .foregroundColor(Color("text_gary"))
+                                            }
+                                        }
+                                        
+                                        Spacer()
+                                    }
+                                    .padding(14)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(isSelected ? Color(red: 0xFD / 255.0, green: 0xF6 / 255.0, blue: 0xF6 / 255.0) : Color.white)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .stroke(isSelected ? Color("Button_red") : Color.gray.opacity(0.25), lineWidth: isSelected ? 1.5 : 1)
+                                    )
+                                }
+                                .buttonStyle(PlainButtonStyle())
+                            }
+                        }
+                        .padding(.top, 12)
+                    }
+                }
+                
+                Button(action: {
+                    showManageAddressesSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                        tempNewAddress = ""
+                        tempNewInstructions = ""
+                        showNewAddressSheet = true
+                    }
+                }) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 13, weight: .bold))
+                        Text("ADD NEW ADDRESS")
+                            .font(.oswaldBold(size: 14))
+                            .tracking(0.8)
+                    }
+                    .foregroundColor(Color("app_black"))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(
+                        Capsule()
+                            .stroke(Color.gray.opacity(0.35), lineWidth: 1)
+                            .background(Capsule().fill(Color.white))
+                    )
+                }
+                .buttonStyle(PlainButtonStyle())
+                .padding(.bottom, 16)
+            }
+            .padding(.horizontal, 20)
+            .navigationBarTitle("Manage Addresses", displayMode: .inline)
+            .navigationBarItems(trailing: Button("Done") {
+                showManageAddressesSheet = false
+            })
+        }
     }
 }
 
