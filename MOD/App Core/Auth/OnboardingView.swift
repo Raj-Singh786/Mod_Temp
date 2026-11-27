@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import CoreLocation
 
 // MARK: - Slide Model
 
@@ -28,9 +29,11 @@ struct OnboardingView: View {
     var onSkip: (() -> Void)? = nil
     var onFinish: (() -> Void)? = nil
     
-    // MARK: - State
+    // MARK: - Dependencies & State
     
+    @ObservedObject private var locationManager = LSLocationManager.shared
     @State private var currentPage: Int = 0
+    @State private var hasRequestedLocationPermission: Bool = false
     
     // MARK: - Slides Data
     
@@ -82,6 +85,9 @@ struct OnboardingView: View {
                     .padding(.bottom, geometry.safeAreaInsets.bottom > 0 ? 8 : 20)
                 }
             }
+        }
+        .onAppear {
+            triggerLocationPermissionIfNeeded()
         }
     }
     
@@ -341,6 +347,19 @@ struct OnboardingView: View {
     }
     
     // MARK: - Actions
+    
+    private func triggerLocationPermissionIfNeeded() {
+        let status = locationManager.authorizationStatus
+        if status == .notDetermined {
+            guard !hasRequestedLocationPermission else { return }
+            hasRequestedLocationPermission = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                locationManager.requestLocationPermission()
+            }
+        } else if status == .authorizedWhenInUse || status == .authorizedAlways {
+            locationManager.startLocationUpdates()
+        }
+    }
     
     private func handleNextTap() {
         if currentPage < slides.count - 1 {

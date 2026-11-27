@@ -5,4 +5,83 @@
 //  Created by Rajpal singh on 24/11/26.
 //
 
+//Add Single Product to cart Request Model for response model Use Create Basket Response
 import Foundation
+
+struct AddProductToBasketRequest: Encodable {
+
+    let productId: Int64
+    let quantity: Int
+
+    var options: String?
+    var specialInstructions: String?
+    var recipient: String?
+    var customData: String?
+    var choiceCustomFields: [BasketChoiceCustomFieldRequest]?
+    var isUpsell: Bool?
+    var source: String?
+
+    enum CodingKeys: String, CodingKey {
+        case productId = "productid"
+        case quantity
+        case options
+        case specialInstructions = "specialinstructions"
+        case recipient
+        case customData = "customdata"
+        case choiceCustomFields = "choicecustomfields"
+        case isUpsell = "isupsell"
+        case source
+    }
+
+    init(
+        productId: Int64,
+        quantity: Int,
+        options: String? = nil,
+        specialInstructions: String? = nil,
+        recipient: String? = nil,
+        customData: String? = nil,
+        choiceCustomFields: [BasketChoiceCustomFieldRequest]? = nil,
+        isUpsell: Bool? = nil,
+        source: String? = nil
+    ) {
+        self.productId = productId
+        self.quantity = quantity
+        self.options = options
+        self.specialInstructions = specialInstructions
+        self.recipient = recipient
+        self.customData = customData
+        self.choiceCustomFields = choiceCustomFields
+        self.isUpsell = isUpsell
+        self.source = source
+    }
+}
+
+// MARK: - Choice Custom Fields
+
+struct BasketChoiceCustomFieldRequest: Encodable {
+
+    let choiceId: Int64
+    let quantity: Int
+    let customFields: [BasketProductCustomFieldRequest]
+
+    enum CodingKeys: String, CodingKey {
+        case choiceId = "choiceid"
+        case quantity
+        case customFields = "customfields"
+    }
+}
+
+// MARK: - Product Custom Fields
+
+struct BasketProductCustomFieldRequest: Encodable {
+
+    let fieldId: Int64
+    let value: String
+
+    enum CodingKeys: String, CodingKey {
+        case fieldId = "fieldid"
+        case value
+    }
+}
+
+

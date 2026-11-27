@@ -28,6 +28,11 @@ struct LSAPIEndpoints {
 #endif
 
     }
+    
+    static func getAllRestaurants() -> String {
+        return "restaurants"
+    }
+    
 
     static func findNearbyResturants() -> String {
         return "restaurants/near"
@@ -35,72 +40,30 @@ struct LSAPIEndpoints {
         
     
     
-    static func fetchMenuByResturentId(for resturentId: String) -> String {
-        return "restaurants/{restaurant_id}/menu"
-    }
-    
-    static func allEventsByUserId(for driverId: String) -> String {
-       return ""
-    }
-    
-    static func liveTrackByTripId(for tripId: String) -> String {
-        return ""
-    }
-    
-    static func vehicleStats(for vehicleId: String) -> String {
-        return ""
-    }
-    
-    static func driverScoreData(for organizationId: String, userCode: String) -> String {
-        return ""
-    }
-    
-    static func vehiclesByTenentId(for tenantId: String) -> String {
-       return ""
+    static func fetchMenuByRestaurantId(for restaurantId: String) -> String {
+        return "restaurants/\(restaurantId)/menu"
     }
     
     
-    
-    static func driverToVehicleAssign(vehicleId: String, driverId: String) -> String {
-          return ""
+    static func getModifierForProduct(for productId: String) -> String {
+        return "products/\(productId)/modifiers"
     }
     
-    static func driverToVehicleUnAssign(vehicleId: String, driverId: String) -> String {
-        return ""
-    }
-    
-    static func eventsMetadataByDriverId(for driverId: String, _ orgId: Int) -> String {
-        return ""
-    }
-    
-    static func uploadDocumentPresignedByDriverId() -> String {
-        return ""
-      }
-    
-    static func updateDocumentDetails(for driverId: String) -> String {
-        return ""
-    }
     
 
-    
-    static func userDocuments(for lonestarId: String, driverId: String) -> String {
-        return ""
+    static func createBasket() -> String {
+        return "baskets/create"
     }
     
     
-    static func deleteDocument(docId: String) -> String {
-        return ""
+    static func addProductToBasket(basketId: String) -> String {
+        return "baskets/\(basketId)/products"
     }
+    
     
 
-   
-    
-    static func registerDeviceToken(for driverId: String) -> String {
-        return ""
-    }
-    
-    static func notifications() -> String {
-        return "notification/usersNotificationList"
+    static func getRestaurantOperatingHours(restaurantId: Int64) -> String {
+        return "restaurants/\(restaurantId)/calendars"
     }
 }
 
@@ -352,8 +315,14 @@ final class LSNetworkManager {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
 
-        // Do not log query strings or request bodies because they may contain customer data.
-        LSLogger.debug("API request: \(request.httpMethod ?? "GET") \(url.host ?? "")\(url.path)")
+        logRequest(
+            method: request.httpMethod ?? method.uppercased(),
+            endpoint: endpoint,
+            fullURL: url.absoluteString,
+            parameters: parameters,
+            bodyData: bodyData,
+            contentType: contentType
+        )
 
         return request
     }
@@ -388,6 +357,13 @@ final class LSNetworkManager {
                 throw LSNetworkError.invalidResponse
             }
 
+            logResponse(
+                method: redirectRequest.httpMethod ?? "GET",
+                urlString: redirectURL.absoluteString,
+                statusCode: redirectHTTPResponse.statusCode,
+                data: redirectData
+            )
+
             guard (200...299).contains(redirectHTTPResponse.statusCode) else {
                 throw makeHTTPError(redirectHTTPResponse, data: redirectData)
             }
@@ -395,11 +371,91 @@ final class LSNetworkManager {
             return (redirectData, redirectHTTPResponse)
         }
 
+        logResponse(
+            method: request.httpMethod ?? "GET",
+            urlString: request.url?.absoluteString ?? "",
+            statusCode: httpResponse.statusCode,
+            data: data
+        )
+
         guard (200...299).contains(httpResponse.statusCode) else {
             throw makeHTTPError(httpResponse, data: data)
         }
 
         return (data, httpResponse)
+    }
+
+    // MARK: - Console API Logging
+
+    private func logRequest(
+        method: String,
+        endpoint: String,
+        fullURL: String,
+        parameters: [String: String]?,
+        bodyData: Data?,
+        contentType: String?
+    ) {
+        let paramsText: String
+        if let parameters, !parameters.isEmpty {
+            let sorted = parameters.keys.sorted().map { "\($0): \(parameters[$0] ?? "")" }.joined(separator: ", ")
+            paramsText = "{\(sorted)}"
+        } else {
+            paramsText = "None"
+        }
+
+        let bodyText: String
+        if let bodyData, !bodyData.isEmpty {
+            if let contentType, contentType.contains("multipart/form-data") {
+                bodyText = "<multipart/form-data (\(bodyData.count) bytes)>"
+            } else {
+                bodyText = formatPayloadForConsole(bodyData)
+            }
+        } else {
+            bodyText = "None"
+        }
+
+        print(
+            """
+            ================ API REQUEST ================
+            Method      : \(method)
+            Endpoint    : \(endpoint)
+            Full URL    : \(fullURL)
+            Params      : \(paramsText)
+            Request Body:
+            \(bodyText)
+            =============================================
+            """
+        )
+    }
+
+    private func logResponse(
+        method: String,
+        urlString: String,
+        statusCode: Int,
+        data: Data
+    ) {
+        let responseText = formatPayloadForConsole(data)
+        print(
+            """
+            ================ API RESPONSE ===============
+            Method      : \(method)
+            URL         : \(urlString)
+            Status Code : \(statusCode)
+            Response    :
+            \(responseText)
+            =============================================
+            """
+        )
+    }
+
+    private func formatPayloadForConsole(_ data: Data) -> String {
+        guard !data.isEmpty else { return "(empty)" }
+        if let jsonObject = try? JSONSerialization.jsonObject(with: data),
+           let prettyData = try? JSONSerialization.data(withJSONObject: jsonObject, options: [.prettyPrinted, .sortedKeys]),
+           let prettyString = String(data: prettyData, encoding: .utf8) {
+            return prettyString
+        }
+        return String(data: data, encoding: .utf8) ?? "<binary \(data.count) bytes>"
     }
 
     private func makeHTTPError(_ response: HTTPURLResponse, data: Data) -> LSNetworkError {

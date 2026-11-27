@@ -25,7 +25,11 @@ struct OrderStoreItem: Identifiable, Equatable {
     let isAvailable: Bool
     
     var displayName: String {
-        "\(name), \(cityState.components(separatedBy: ",").first ?? cityState)"
+        let city = cityState.components(separatedBy: ",").first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !city.isEmpty && !name.lowercased().contains(city.lowercased()) {
+            return "\(name), \(city)"
+        }
+        return name
     }
 }
 
@@ -85,19 +89,23 @@ struct OrderSetupView: View {
     
     var initialOrderType: Int = 0 // 0: Pickup, 1: Delivery
     var autoScrollToWhen: Bool = false
-    var currentStoreName: String = "Capitol Hill, Seattle"
+    var currentStoreId: String? = nil
+    var currentStoreName: String = ""
     var currentDeliveryAddress: String = "Add a delivery address"
     var currentPickupOption: String = "In-store pickup"
     var currentWhenText: String = "ASAP unavailable"
     var dynamicStores: [OrderStoreItem] = []
+    var isLoadingStores: Bool = false
     
+    var onStoreChange: ((_ store: OrderStoreItem, _ orderType: Int) -> Void)? = nil
+    var onDoneWithStore: ((_ orderType: Int, _ storeId: String, _ storeName: String, _ pickupOption: String, _ address: String, _ when: String) -> Void)? = nil
     var onDone: ((_ orderType: Int, _ storeName: String, _ pickupOption: String, _ address: String, _ when: String) -> Void)? = nil
     
     // MARK: - State
     
     @State private var selectedOrderType: Int = 0 // 0: Pickup, 1: Delivery
     @State private var searchZipCode: String = ""
-    @State private var selectedStoreId: String = "1"
+    @State private var selectedStoreId: String = ""
     @State private var selectedPickupOptionId: String = "instore"
     @State private var isLocationFilterActive: Bool = true
     @State private var selectedWhenOption: Int = 1 // 0: ASAP, 1: Schedule for later
@@ -183,10 +191,7 @@ struct OrderSetupView: View {
     // MARK: - Store List
     
     private var stores: [OrderStoreItem] {
-        if !dynamicStores.isEmpty {
-            return dynamicStores
-        }
-        return fallbackStores
+        dynamicStores
     }
     
     private var displayedStores: [OrderStoreItem] {
@@ -198,67 +203,6 @@ struct OrderSetupView: View {
             $0.cityState.lowercased().contains(query) ||
             $0.address.lowercased().contains(query)
         }
-    }
-    
-    private var fallbackStores: [OrderStoreItem] {
-        [
-            OrderStoreItem(
-                id: "1",
-                name: "Capitol Hill",
-                cityState: "Seattle, WA",
-                distance: "0.4 mi",
-                isNearest: true,
-                address: "1302 Pine St, Seattle, WA 98101",
-                hours: AppTimeManager.shared.storeHoursLiveString(storeName: "Capitol Hill", openTime: "9:00 AM", closeTime: "12:00 AM"),
-                pickupText: "Pickup",
-                deliveryFeeText: "Delivery $3.99",
-                prepTimeText: "~15 min prep",
-                statusText: "Scheduled only",
-                isAvailable: true
-            ),
-            OrderStoreItem(
-                id: "2",
-                name: "Bellevue Square",
-                cityState: "Bellevue, WA",
-                distance: "5.4 mi",
-                isNearest: false,
-                address: "575 Bellevue Sq, Bellevue, WA 98004",
-                hours: AppTimeManager.shared.storeHoursLiveString(storeName: "Bellevue Square", openTime: "10:00 AM", closeTime: "10:00 PM"),
-                pickupText: "Pickup",
-                deliveryFeeText: "Delivery $2.99",
-                prepTimeText: "~20 min prep",
-                statusText: "Scheduled only",
-                isAvailable: true
-            ),
-            OrderStoreItem(
-                id: "3",
-                name: "South Congress",
-                cityState: "Austin, TX",
-                distance: "1,770 mi",
-                isNearest: false,
-                address: "1500 S Congress Ave, Austin, TX 78704",
-                hours: AppTimeManager.shared.storeHoursLiveString(storeName: "South Congress", openTime: "10:00 AM", closeTime: "10:00 PM"),
-                pickupText: "Pickup",
-                deliveryFeeText: "No delivery",
-                prepTimeText: "~15 min prep",
-                statusText: "Scheduled only",
-                isAvailable: true
-            ),
-            OrderStoreItem(
-                id: "4",
-                name: "Union Square",
-                cityState: "New York, NY",
-                distance: "2,401 mi",
-                isNearest: false,
-                address: "30 E 14th St, New York, NY 10003",
-                hours: AppTimeManager.shared.storeHoursLiveString(storeName: "Union Square", openTime: "11:00 AM", closeTime: "11:00 PM"),
-                pickupText: "Pickup",
-                deliveryFeeText: "Delivery $4.99",
-                prepTimeText: "~20 min prep",
-                statusText: "Not accepting orders",
-                isAvailable: false
-            )
-        ]
     }
     
     // MARK: - Pickup Options
@@ -277,20 +221,28 @@ struct OrderSetupView: View {
     init(
         initialOrderType: Int = 0,
         autoScrollToWhen: Bool = false,
-        currentStoreName: String = "Capitol Hill, Seattle",
+        currentStoreId: String? = nil,
+        currentStoreName: String = "",
         currentDeliveryAddress: String = "Add a delivery address",
         currentPickupOption: String = "In-store pickup",
         currentWhenText: String = "ASAP unavailable",
         storesList: [OrderStoreItem] = [],
+        isLoadingStores: Bool = false,
+        onStoreChange: ((_ store: OrderStoreItem, _ orderType: Int) -> Void)? = nil,
+        onDoneWithStore: ((_ orderType: Int, _ storeId: String, _ storeName: String, _ pickupOption: String, _ address: String, _ when: String) -> Void)? = nil,
         onDone: ((_ orderType: Int, _ storeName: String, _ pickupOption: String, _ address: String, _ when: String) -> Void)? = nil
     ) {
         self.initialOrderType = initialOrderType
         self.autoScrollToWhen = autoScrollToWhen
+        self.currentStoreId = currentStoreId
         self.currentStoreName = currentStoreName
         self.currentDeliveryAddress = currentDeliveryAddress
         self.currentPickupOption = currentPickupOption
         self.currentWhenText = currentWhenText
         self.dynamicStores = storesList
+        self.isLoadingStores = isLoadingStores
+        self.onStoreChange = onStoreChange
+        self.onDoneWithStore = onDoneWithStore
         self.onDone = onDone
         
         _selectedOrderType = State(initialValue: initialOrderType)
@@ -307,9 +259,11 @@ struct OrderSetupView: View {
             }
         }
         
-        // Auto-select nearest store (on top of list) or match current store
+        // Auto-select current store ID, matched store name, or nearest store (on top of list)
         let listToMatch = !storesList.isEmpty ? storesList : []
-        if let matched = listToMatch.first(where: { currentStoreName.contains($0.name) }) {
+        if let currentStoreId, listToMatch.contains(where: { $0.id == currentStoreId }) {
+            _selectedStoreId = State(initialValue: currentStoreId)
+        } else if let matched = listToMatch.first(where: { currentStoreName.contains($0.name) }) {
             _selectedStoreId = State(initialValue: matched.id)
         } else if let nearest = listToMatch.first {
             _selectedStoreId = State(initialValue: nearest.id)
@@ -374,17 +328,14 @@ struct OrderSetupView: View {
             bottomActionBar
         }
         .onAppear {
-            let activeStores = stores
-            // Match current store or auto-select the most nearest store (first item in list)
-            if let matched = activeStores.first(where: { currentStoreName.contains($0.name) }) {
-                selectedStoreId = matched.id
-            } else if let nearest = activeStores.first {
-                selectedStoreId = nearest.id
-            }
+            syncSelectedStore()
             // Match current pickup option
             if let opt = pickupOptions.first(where: { $0.title == currentPickupOption }) {
                 selectedPickupOptionId = opt.id
             }
+        }
+        .onChange(of: dynamicStores) { _ in
+            syncSelectedStore()
         }
         .sheet(isPresented: $showNewAddressSheet) {
             newAddressSheet
@@ -444,6 +395,9 @@ struct OrderSetupView: View {
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
                     selectedOrderType = 0
                 }
+                if let activeStore = stores.first(where: { $0.id == selectedStoreId }) {
+                    onStoreChange?(activeStore, 0)
+                }
             }) {
                 HStack(spacing: 8) {
                     Image(systemName: "bag")
@@ -473,6 +427,9 @@ struct OrderSetupView: View {
             Button(action: {
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
                     selectedOrderType = 1
+                }
+                if let activeStore = stores.first(where: { $0.id == selectedStoreId }) {
+                    onStoreChange?(activeStore, 1)
                 }
             }) {
                 HStack(spacing: 8) {
@@ -559,6 +516,7 @@ struct OrderSetupView: View {
                     isLocationFilterActive = true
                     if let nearest = stores.first {
                         selectedStoreId = nearest.id
+                        onStoreChange?(nearest, selectedOrderType)
                     }
                 }
             }) {
@@ -581,7 +539,7 @@ struct OrderSetupView: View {
             .buttonStyle(PlainButtonStyle())
             
             // Nearest Location Banner
-            if isLocationFilterActive {
+            if isLocationFilterActive, let nearestStore = stores.first {
                 HStack(alignment: .center, spacing: 8) {
                     Image("map12")
                         .resizable()
@@ -597,7 +555,7 @@ struct OrderSetupView: View {
                                 .font(.barlowBold(size: 12.5))
                                 .foregroundColor(Color(red: 0x2C / 255.0, green: 0x5D / 255.0, blue: 0x6E / 255.0))
                         }
-                        Text(stores.first?.displayName ?? currentStoreName)
+                        Text(nearestStore.displayName)
                             .font(.barlowBold(size: 12.5))
                             .foregroundColor(Color(red: 0x2C / 255.0, green: 0x5D / 255.0, blue: 0x6E / 255.0))
                     }
@@ -625,11 +583,44 @@ struct OrderSetupView: View {
             }
             
             // Stores List
-            VStack(spacing: 12) {
-                ForEach(displayedStores) { store in
-                    storeCardView(store: store)
+            if dynamicStores.isEmpty && isLoadingStores {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Finding nearby restaurants...")
+                        .font(.barlowMedium(size: 13.5))
+                        .foregroundColor(Color("text_gary"))
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 20)
+            } else if displayedStores.isEmpty {
+                VStack(spacing: 6) {
+                    Text("No nearby restaurants found.")
+                        .font(.barlowSemiBold(size: 14))
+                        .foregroundColor(Color("app_black"))
+                    Text("Enable location access to load nearby stores.")
+                        .font(.barlowRegular(size: 12.5))
+                        .foregroundColor(Color("text_gary"))
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 20)
+            } else {
+                VStack(spacing: 12) {
+                    ForEach(displayedStores) { store in
+                        storeCardView(store: store)
+                    }
                 }
             }
+        }
+    }
+    
+    private func syncSelectedStore() {
+        let activeStores = stores
+        if let currentStoreId, activeStores.contains(where: { $0.id == currentStoreId }) {
+            selectedStoreId = currentStoreId
+        } else if let matched = activeStores.first(where: { currentStoreName.contains($0.name) }) {
+            selectedStoreId = matched.id
+        } else if let nearest = activeStores.first {
+            selectedStoreId = nearest.id
         }
     }
     
@@ -643,6 +634,7 @@ struct OrderSetupView: View {
             withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
                 selectedStoreId = store.id
             }
+            onStoreChange?(store, selectedOrderType)
         }) {
             HStack(alignment: .top, spacing: 12) {
                 // Radio Button
@@ -1275,7 +1267,9 @@ struct OrderSetupView: View {
                 .background(Color.gray.opacity(0.2))
             
             Button(action: {
-                let chosenStore = stores.first(where: { $0.id == selectedStoreId })?.displayName ?? currentStoreName
+                let chosenStoreItem = stores.first(where: { $0.id == selectedStoreId })
+                let chosenStoreId = chosenStoreItem?.id ?? selectedStoreId
+                let chosenStore = chosenStoreItem?.displayName ?? currentStoreName
                 let chosenPickup = pickupOptions.first(where: { $0.id == selectedPickupOptionId })?.title ?? currentPickupOption
                 let chosenAddress = deliveryStreetAddress.isEmpty ? "Add a delivery address" : deliveryStreetAddress
                 
@@ -1286,6 +1280,7 @@ struct OrderSetupView: View {
                     chosenWhen = selectedOrderType == 0 ? "ASAP · ~15 min" : "ASAP unavailable"
                 }
                 
+                onDoneWithStore?(selectedOrderType, chosenStoreId, chosenStore, chosenPickup, chosenAddress, chosenWhen)
                 onDone?(selectedOrderType, chosenStore, chosenPickup, chosenAddress, chosenWhen)
                 dismiss()
             }) {

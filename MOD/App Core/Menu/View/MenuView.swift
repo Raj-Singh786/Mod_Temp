@@ -114,6 +114,7 @@ struct MenuView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var coordinator = MenuCoordinator.shared
     @ObservedObject private var groupManager = GroupOrderManager.shared
+    @ObservedObject private var homeViewModel = HomeViewModel.shared
     
     // MARK: - Configuration
     
@@ -682,6 +683,18 @@ struct MenuView: View {
             } else if coordinator.selectedCategory != .all {
                 activeCategory = coordinator.selectedCategory
             }
+            if !homeViewModel.selectedStoreName.isEmpty {
+                storeName = homeViewModel.selectedStoreName
+            }
+            selectedOrderType = homeViewModel.selectedOrderType
+        }
+        .onReceive(homeViewModel.$selectedStoreName) { newStoreName in
+            if !newStoreName.isEmpty {
+                storeName = newStoreName
+            }
+        }
+        .onReceive(homeViewModel.$selectedOrderType) { newOrderType in
+            selectedOrderType = newOrderType
         }
         .onReceive(coordinator.$selectedCategory) { newCategory in
             withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
@@ -692,11 +705,25 @@ struct MenuView: View {
             OrderSetupView(
                 initialOrderType: orderSetupInitialTab,
                 autoScrollToWhen: orderSetupAutoScrollToWhen,
+                currentStoreId: homeViewModel.selectedRestaurantId.map(String.init),
                 currentStoreName: storeName,
                 currentDeliveryAddress: deliveryAddress,
                 currentPickupOption: pickupOption,
                 currentWhenText: whenText,
-                onDone: { newOrderType, newStoreName, newPickupOption, newAddress, newWhen in
+                storesList: homeViewModel.orderStoreItems(userLocation: LSLocationManager.shared.location),
+                isLoadingStores: homeViewModel.isLoading,
+                onStoreChange: { store, newOrderType in
+                    selectedOrderType = newOrderType
+                    storeName = store.displayName
+                    Task {
+                        await homeViewModel.selectStore(
+                            idString: store.id,
+                            storeName: store.displayName,
+                            orderType: newOrderType
+                        )
+                    }
+                },
+                onDoneWithStore: { newOrderType, newStoreId, newStoreName, newPickupOption, newAddress, newWhen in
                     selectedOrderType = newOrderType
                     storeName = newStoreName
                     pickupOption = newPickupOption
@@ -707,6 +734,14 @@ struct MenuView: View {
                         whenSubtitle = "Schedule for later"
                     } else {
                         whenSubtitle = newOrderType == 0 ? "Scheduled pickup" : "Scheduled delivery"
+                    }
+                    
+                    Task {
+                        await homeViewModel.selectStore(
+                            idString: newStoreId,
+                            storeName: newStoreName,
+                            orderType: newOrderType
+                        )
                     }
                     
                     showOrderSetup = false
@@ -859,6 +894,13 @@ struct MenuView: View {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
                         selectedOrderType = 0
                     }
+                    if let activeId = homeViewModel.selectedRestaurantId ?? homeViewModel.nearestRestaurant?.id {
+                        Task {
+                            await homeViewModel.selectStore(idString: String(activeId), orderType: 0)
+                        }
+                    } else {
+                        homeViewModel.selectedOrderType = 0
+                    }
                 }) {
                     HStack(spacing: 7) {
                         Image(systemName: "bag")
@@ -888,6 +930,13 @@ struct MenuView: View {
                 Button(action: {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
                         selectedOrderType = 1
+                    }
+                    if let activeId = homeViewModel.selectedRestaurantId ?? homeViewModel.nearestRestaurant?.id {
+                        Task {
+                            await homeViewModel.selectStore(idString: String(activeId), orderType: 1)
+                        }
+                    } else {
+                        homeViewModel.selectedOrderType = 1
                     }
                 }) {
                     HStack(spacing: 7) {

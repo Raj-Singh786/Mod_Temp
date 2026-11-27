@@ -11,12 +11,6 @@ import Combine
 
 // MARK: - Models
 
-struct HomeCategoryItem: Identifiable {
-    let id = UUID()
-    let name: String
-    let imageName: String
-}
-
 struct HomeMenuItem: Identifiable {
     let id = UUID()
     let title: String
@@ -45,9 +39,11 @@ struct HomeView: View {
     var targetPoints: Int = 1500
     var userTier: String = "Silver"
     var lifetimePointsToGold: Int = 2900
-    @StateObject private var viewModel = HomeViewModel()
+    @ObservedObject private var viewModel = HomeViewModel.shared
     @State private var hasFetchedNearbyRestaurants = false
+    @State private var hasFetchedWithRealLocation = false
     @State private var isFetchingNearbyRestaurants = false
+    @State private var selectedStoreId: String? = nil
     
     // MARK: - Callbacks
     
@@ -92,14 +88,6 @@ struct HomeView: View {
     @State private var pizzaRotation: Double = 0
     
     // MARK: - Data
-    
-    private let categories: [HomeCategoryItem] = [
-        HomeCategoryItem(name: "Pizzas", imageName: "per"),
-        HomeCategoryItem(name: "Salads", imageName: "salad"),
-        HomeCategoryItem(name: "Sides", imageName: "garlic_bread"),
-        HomeCategoryItem(name: "Desserts", imageName: "Desert"),
-        HomeCategoryItem(name: "Drinks", imageName: "free_drink")
-    ]
     
     private let favoriteItems: [HomeMenuItem] = [
         HomeMenuItem(
@@ -204,13 +192,28 @@ struct HomeView: View {
             OrderSetupView(
                 initialOrderType: orderSetupInitialTab,
                 autoScrollToWhen: orderSetupAutoScrollToWhen,
+                currentStoreId: selectedStoreId ?? viewModel.selectedRestaurantId.map(String.init),
                 currentStoreName: selectedStoreName,
                 currentDeliveryAddress: deliveryAddress,
                 currentPickupOption: selectedPickupOption,
                 currentWhenText: orderSetupInitialTab == 0 ? (isPickupScheduled ? pickupWhenText : "ASAP · ~15 min") : (isDeliveryScheduled ? deliveryWhenText : "ASAP unavailable"),
                 storesList: viewModel.orderStoreItems(userLocation: locationManager.location),
-                onDone: { newOrderType, newStoreName, newPickupOption, newAddress, newWhen in
+                isLoadingStores: viewModel.isLoading,
+                onStoreChange: { store, newOrderType in
+                    selectedStoreId = store.id
+                    selectedStoreName = store.displayName
                     selectedOrderType = newOrderType
+                    Task {
+                        await viewModel.selectStore(
+                            idString: store.id,
+                            storeName: store.displayName,
+                            orderType: newOrderType
+                        )
+                    }
+                },
+                onDoneWithStore: { newOrderType, newStoreId, newStoreName, newPickupOption, newAddress, newWhen in
+                    selectedOrderType = newOrderType
+                    selectedStoreId = newStoreId
                     selectedStoreName = newStoreName
                     selectedPickupOption = newPickupOption
                     deliveryAddress = newAddress
@@ -223,6 +226,14 @@ struct HomeView: View {
                     } else {
                         deliveryWhenText = newWhen
                         isDeliveryScheduled = isScheduled
+                    }
+                    
+                    Task {
+                        await viewModel.selectStore(
+                            idString: newStoreId,
+                            storeName: newStoreName,
+                            orderType: newOrderType
+                        )
                     }
                     
                     showOrderSetup = false
@@ -300,14 +311,29 @@ struct HomeView: View {
                 locationManager.startLocationUpdates()
                 
                 // Fetch nearby restaurants if location is already available
-                if let loc = locationManager.location, !hasFetchedNearbyRestaurants, !isFetchingNearbyRestaurants {
-                    isFetchingNearbyRestaurants = true
-                    Task {
-                        await viewModel.fetchNearbyResturants(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude, radius: 25.0)
-                        isFetchingNearbyRestaurants = false
-                        hasFetchedNearbyRestaurants = true
-                    }
+                if let loc = locationManager.location {
+                    loadNearbyRestaurantsAndMenu(
+                        latitude: loc.coordinate.latitude,
+                        longitude: loc.coordinate.longitude,
+                        isRealLocation: true
+                    )
                 }
+            } else {
+                // Permission denied/restricted: fall back to default coordinates so nearby restaurants and menu load
+                loadNearbyRestaurantsAndMenu(
+                    latitude: 47.6149,
+                    longitude: -122.3207,
+                    isRealLocation: false
+                )
+            }
+        }
+        .onReceive(locationManager.$authorizationStatus) { status in
+            if (status == .denied || status == .restricted) && !hasFetchedNearbyRestaurants {
+                loadNearbyRestaurantsAndMenu(
+                    latitude: 47.6149,
+                    longitude: -122.3207,
+                    isRealLocation: false
+                )
             }
         }
         .onReceive(locationManager.$location.compactMap { $0 }) { newLocation in
@@ -315,24 +341,39 @@ struct HomeView: View {
             let lon = newLocation.coordinate.longitude
             LSLogger.debug("HomeView active user coordinates: (\(lat), \(lon))")
             
-            guard !hasFetchedNearbyRestaurants, !isFetchingNearbyRestaurants else {
-                return
-            }
-            
-            isFetchingNearbyRestaurants = true
-            Task {
-                await viewModel.fetchNearbyResturants(latitude: lat, longitude: lon, radius: 25.0)
-                isFetchingNearbyRestaurants = false
-                hasFetchedNearbyRestaurants = true
-            }
+            loadNearbyRestaurantsAndMenu(
+                latitude: lat,
+                longitude: lon,
+                isRealLocation: true
+            )
         }
         .onReceive(viewModel.$nearbyResturants) { restaurants in
-            if let nearest = restaurants.first {
+            guard let nearest = restaurants.first else { return }
+            let hasCurrentSelection = selectedStoreId.flatMap(Int.init).map { selId in
+                restaurants.contains(where: { $0.id == selId })
+            } ?? false
+            if !hasCurrentSelection {
                 let nearestStoreName = nearest.displayName
                 LSLogger.info("HomeView setting nearest store to: \(nearestStoreName)")
+                selectedStoreId = nearest.id.map(String.init)
                 withAnimation(.easeInOut(duration: 0.25)) {
                     selectedStoreName = nearestStoreName
                 }
+            }
+        }
+        .onReceive(viewModel.$selectedRestaurantId) { newId in
+            if let newId {
+                selectedStoreId = String(newId)
+            }
+        }
+        .onReceive(viewModel.$selectedStoreName) { newName in
+            if !newName.isEmpty && newName != selectedStoreName {
+                selectedStoreName = newName
+            }
+        }
+        .onReceive(viewModel.$selectedOrderType) { newOrderType in
+            if newOrderType != selectedOrderType {
+                selectedOrderType = newOrderType
             }
         }
         .onReceive(locationManager.$currentAddress) { detectedAddress in
@@ -559,6 +600,8 @@ struct HomeView: View {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
                         selectedOrderType = 0
                     }
+                    viewModel.selectedOrderType = 0
+                    refreshMenuForActiveStore()
                 }) {
                     HStack(spacing: 7) {
                         Image(systemName: "bag")
@@ -589,6 +632,8 @@ struct HomeView: View {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
                         selectedOrderType = 1
                     }
+                    viewModel.selectedOrderType = 1
+                    refreshMenuForActiveStore()
                 }) {
                     HStack(spacing: 7) {
                         Image(systemName: "box.truck")
@@ -851,47 +896,18 @@ struct HomeView: View {
                 .buttonStyle(PlainButtonStyle())
             }
             
-            // 3D Categories Cells Row
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(categories) { category in
-                        Button(action: {
-                            let selectedCat: MenuCategory
-                            switch category.name.lowercased() {
-                            case "pizzas", "pizza":
-                                selectedCat = .pizzas
-                            case "salads", "salad":
-                                selectedCat = .salads
-                            case "sides", "side":
-                                selectedCat = .sides
-                            case "desserts", "dessert":
-                                selectedCat = .desserts
-                            case "drinks", "beverages":
-                                selectedCat = .beverages
-                            default:
-                                selectedCat = .all
-                            }
-                            MenuCoordinator.shared.selectCategoryAndOpenMenu(selectedCat)
-                            showMenuView = true
-                            onCategorySelected?(category.name)
-                        }) {
+            // 3D Categories Cells Row (Dynamic from Menu API)
+            if (viewModel.isLoading || viewModel.isMenuLoading) && viewModel.categories.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 14) {
+                        ForEach(0..<4, id: \.self) { _ in
                             VStack(spacing: 8) {
-                                // Circular view with pizza_found background behind image
-                                ZStack {
-                                    Circle()
-                                        .fill(Color("pizza_found"))
-                                        .frame(width: 58, height: 58)
-                                    
-                                    Image(category.imageName)
-                                        .resizable()
-                                        .scaledToFill()
-                                        .frame(width: 48, height: 48)
-                                        .clipShape(Circle())
-                                }
-                                
-                                Text(category.name)
-                                    .font(.barlowSemiBold(size: 13.5))
-                                    .foregroundColor(Color("app_black"))
+                                Circle()
+                                    .fill(Color("pizza_found").opacity(0.6))
+                                    .frame(width: 58, height: 58)
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(Color.gray.opacity(0.18))
+                                    .frame(width: 52, height: 12)
                             }
                             .frame(width: 80, height: 104)
                             .background(
@@ -902,13 +918,120 @@ struct HomeView: View {
                                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                                     .stroke(Color(red: 0xEA / 255.0, green: 0xE2 / 255.0, blue: 0xD4 / 255.0), lineWidth: 1.2)
                             )
-                            .shadow(color: Color.black.opacity(0.07), radius: 6, x: 0, y: 3.5)
                         }
-                        .buttonStyle(PlainButtonStyle())
                     }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 2)
                 }
-                .padding(.vertical, 4)
-                .padding(.horizontal, 2)
+            } else if viewModel.categories.isEmpty {
+                HStack(spacing: 10) {
+                    Text(viewModel.errorMessage ?? "No categories available for this store.")
+                        .font(.barlowRegular(size: 13))
+                        .foregroundColor(Color("text_gary"))
+                    Spacer()
+                    Button("Retry") {
+                        let lat = locationManager.location?.coordinate.latitude ?? 47.6149
+                        let lon = locationManager.location?.coordinate.longitude ?? -122.3207
+                        hasFetchedNearbyRestaurants = false
+                        hasFetchedWithRealLocation = false
+                        loadNearbyRestaurantsAndMenu(
+                            latitude: lat,
+                            longitude: lon,
+                            isRealLocation: locationManager.location != nil
+                        )
+                    }
+                    .font(.barlowSemiBold(size: 13))
+                    .foregroundColor(Color("Button_red"))
+                }
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.white)
+                )
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 14) {
+                        ForEach(viewModel.categories) { category in
+                            Button(action: {
+                                let lower = category.name.lowercased()
+                                let selectedCat: MenuCategory
+                                if lower.contains("pizza") {
+                                    selectedCat = .pizzas
+                                } else if lower.contains("salad") {
+                                    selectedCat = .salads
+                                } else if lower.contains("side") || lower.contains("bread") || lower.contains("share") {
+                                    selectedCat = .sides
+                                } else if lower.contains("dessert") || lower.contains("sweet") || lower.contains("cake") {
+                                    selectedCat = .desserts
+                                } else if lower.contains("kid") {
+                                    selectedCat = .kidsMeal
+                                } else if lower.contains("drink") || lower.contains("beverage") {
+                                    selectedCat = .beverages
+                                } else if lower.contains("extra") || lower.contains("dip") || lower.contains("sauce") {
+                                    selectedCat = .extra
+                                } else {
+                                    selectedCat = .all
+                                }
+                                MenuCoordinator.shared.selectCategoryAndOpenMenu(selectedCat)
+                                showMenuView = true
+                                onCategorySelected?(category.name)
+                            }) {
+                                VStack(spacing: 8) {
+                                    // Circular view with pizza_found background behind image
+                                    ZStack {
+                                        Circle()
+                                            .fill(Color("pizza_found"))
+                                            .frame(width: 58, height: 58)
+                                        
+                                        if let imageURL = category.imageURL {
+                                            AsyncImage(url: imageURL) { phase in
+                                                switch phase {
+                                                case .success(let image):
+                                                    image
+                                                        .resizable()
+                                                        .scaledToFill()
+                                                default:
+                                                    Image(category.fallbackImageName)
+                                                        .resizable()
+                                                        .scaledToFill()
+                                                }
+                                            }
+                                            .frame(width: 48, height: 48)
+                                            .clipShape(Circle())
+                                        } else {
+                                            Image(category.fallbackImageName)
+                                                .resizable()
+                                                .scaledToFill()
+                                                .frame(width: 48, height: 48)
+                                                .clipShape(Circle())
+                                        }
+                                    }
+                                    
+                                    Text(category.name)
+                                        .font(.barlowSemiBold(size: 13.5))
+                                        .foregroundColor(Color("app_black"))
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.center)
+                                        .minimumScaleFactor(0.8)
+                                        .padding(.horizontal, 4)
+                                }
+                                .frame(width: 80, height: 104)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        .fill(Color.white)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        .stroke(Color(red: 0xEA / 255.0, green: 0xE2 / 255.0, blue: 0xD4 / 255.0), lineWidth: 1.2)
+                                )
+                                .shadow(color: Color.black.opacity(0.07), radius: 6, x: 0, y: 3.5)
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 2)
+                }
             }
         }
         .padding(.top, 4)
@@ -943,7 +1066,7 @@ struct HomeView: View {
                 .buttonStyle(PlainButtonStyle())
             }
             
-            Text("Most-ordered in Capitol Hill, Seattle")
+            Text("Most-ordered in \(selectedStoreName)")
                 .font(.barlowRegular(size: 12.5))
                 .foregroundColor(Color("text_gary"))
                 .padding(.top, -6)
@@ -1429,6 +1552,48 @@ struct HomeView: View {
         }
     }
     
+    private func loadNearbyRestaurantsAndMenu(
+        latitude: Double,
+        longitude: Double,
+        isRealLocation: Bool
+    ) {
+        if isRealLocation {
+            guard !hasFetchedWithRealLocation, !isFetchingNearbyRestaurants else { return }
+        } else {
+            guard !hasFetchedNearbyRestaurants, !isFetchingNearbyRestaurants else { return }
+        }
+
+        isFetchingNearbyRestaurants = true
+        let mode: RestaurantDeliveryMode = selectedOrderType == 1 ? .delivery : .pickup
+
+        Task {
+            await viewModel.fetchNearbyResturants(
+                latitude: latitude,
+                longitude: longitude,
+                radius: 25.0,
+                deliveryMode: mode
+            )
+            isFetchingNearbyRestaurants = false
+            if !viewModel.nearbyResturants.isEmpty {
+                hasFetchedNearbyRestaurants = true
+                if isRealLocation {
+                    hasFetchedWithRealLocation = true
+                }
+            }
+        }
+    }
+
+    private func refreshMenuForActiveStore() {
+        let activeId = selectedStoreId
+            ?? viewModel.selectedRestaurantId.map(String.init)
+            ?? viewModel.nearestRestaurant?.id.map(String.init)
+        guard let activeId, !activeId.isEmpty else { return }
+        let mode: RestaurantDeliveryMode = selectedOrderType == 1 ? .delivery : .pickup
+        Task {
+            await viewModel.fetchMenu(for: activeId, deliveryMode: mode)
+        }
+    }
+
     private func switchToTab(_ index: Int) {
         if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
            let rootNav = windowScene.windows.first?.rootViewController as? UINavigationController,

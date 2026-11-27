@@ -32,13 +32,13 @@ enum LSNetworkEnvironment {
     func baseURL(for api: API) -> String {
         switch (api, self) {
         case (.olo, .development):
-            return "https://api-dev.modpizza.com"
+            return "http://192.168.100.212:5000/api/olo/v1.1/"
         case (.olo, .staging):
-            return "https://api-staging.modpizza.com"
+            return ""
         case (.olo, .preProd):
-            return "https://api-preprod.modpizza.com"
+            return ""
         case (.olo, .production):
-            return "https://api.modpizza.com"
+            return "http://192.168.100.212:5000/api/olo/v1.1/"
             
         case (.lonestar, .development):
             return "https://sv.smartwitness.co"

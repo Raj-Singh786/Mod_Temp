@@ -38,7 +38,7 @@ struct Restaurant: Codable {
     var utcoffset: Int?
     var url: String?
     var mobileurl: String?
-    var distance: Int?
+    var distance: Double?
     var extref: String?
     var advanceonly: Bool?
     var advanceorderdays: Int?
@@ -58,10 +58,10 @@ struct Restaurant: Codable {
     var supportsdinein: Bool?
     var hasolopass: Bool?
     var deliveryarea: String?
-    var minimumdeliveryorder: Int?
-    var maximumdeliveryorder: Int?
+    var minimumdeliveryorder: Double?
+    var maximumdeliveryorder: Double?
     var minimumpickuporder: Double?
-    var maximumpayinstoreorder: Int?
+    var maximumpayinstoreorder: Double?
     var deliveryfee: Double?
     var deliveryfeetiers: [Deliveryfeetier]?
     var supportstip: Bool?
@@ -99,7 +99,7 @@ struct Restaurant: Codable {
     var attributes: [String]?
     var supportedcountries: [String]?
     var supportedarrivalmessagehandoffmodes: [String]?
-    var calendars: [Calendar]?
+    var calendars: [Calendars]?
 
     enum CodingKeys: String, CodingKey {
         case id = "id"
@@ -188,7 +188,7 @@ struct Restaurant: Codable {
 }
 
 // MARK: - Calendar
-struct Calendar: Codable {
+struct Calendars: Codable {
     var label: String?
     var type: String?
     var ranges: [Range]?
@@ -245,7 +245,7 @@ struct Customfield: Codable {
 struct Deliveryfeetier: Codable {
     var feetype: String?
     var amount: Double?
-    var subtotalminimum: Int?
+    var subtotalminimum: Double?
 
     enum CodingKeys: String, CodingKey {
         case feetype = "feetype"

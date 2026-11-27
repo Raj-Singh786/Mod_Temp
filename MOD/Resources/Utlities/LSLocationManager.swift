@@ -52,8 +52,9 @@ final class LSLocationManager: NSObject, ObservableObject, CLLocationManagerDele
             return
         }
         
-        guard authorizationStatus == .authorizedWhenInUse || authorizationStatus == .authorizedAlways else {
-            LSLogger.warning("Cannot start location updates; authorization status is \(authorizationStatus.rawValue)")
+        let currentStatus = locationManager.authorizationStatus
+        guard currentStatus == .authorizedWhenInUse || currentStatus == .authorizedAlways else {
+            LSLogger.warning("Cannot start location updates; authorization status is \(currentStatus.rawValue)")
             return
         }
         
@@ -83,20 +84,20 @@ final class LSLocationManager: NSObject, ObservableObject, CLLocationManagerDele
     // iOS 14+ authorization change callback
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         let status = manager.authorizationStatus
-        DispatchQueue.main.async {
-            self.authorizationStatus = status
-        }
         LSLogger.info("Location authorization changed: \(status.rawValue)")
         
-        switch status {
-        case .authorizedWhenInUse, .authorizedAlways:
-            startLocationUpdates()
-        case .denied, .restricted:
-            stopLocationUpdates()
-        case .notDetermined:
-            break
-        @unknown default:
-            break
+        DispatchQueue.main.async {
+            self.authorizationStatus = status
+            switch status {
+            case .authorizedWhenInUse, .authorizedAlways:
+                self.startLocationUpdates()
+            case .denied, .restricted:
+                self.stopLocationUpdates()
+            case .notDetermined:
+                break
+            @unknown default:
+                break
+            }
         }
     }
     
@@ -104,16 +105,16 @@ final class LSLocationManager: NSObject, ObservableObject, CLLocationManagerDele
     func locationManager(_ manager: CLLocationManager, didChangeAuthorization status: CLAuthorizationStatus) {
         DispatchQueue.main.async {
             self.authorizationStatus = status
-        }
-        switch status {
-        case .authorizedWhenInUse, .authorizedAlways:
-            startLocationUpdates()
-        case .denied, .restricted:
-            stopLocationUpdates()
-        case .notDetermined:
-            break
-        @unknown default:
-            break
+            switch status {
+            case .authorizedWhenInUse, .authorizedAlways:
+                self.startLocationUpdates()
+            case .denied, .restricted:
+                self.stopLocationUpdates()
+            case .notDetermined:
+                break
+            @unknown default:
+                break
+            }
         }
     }
     
