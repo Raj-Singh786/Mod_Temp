@@ -9,25 +9,6 @@ import SwiftUI
 import CoreLocation
 import Combine
 
-// MARK: - Models
-
-struct HomeMenuItem: Identifiable {
-    let id = UUID()
-    let title: String
-    let description: String
-    let price: String
-    let imageName: String
-    let tag: String?
-    let isVeg: Bool
-    let isVegan: Bool
-    let calories: String
-    let actionTitle: String
-    var isFavorite: Bool = false
-    var category: MenuCategory {
-        title.uppercased().contains("SALAD") ? .salads : .pizzas
-    }
-}
-
 // MARK: - HomeView
 
 struct HomeView: View {
@@ -41,7 +22,6 @@ struct HomeView: View {
     var lifetimePointsToGold: Int = 2900
     @ObservedObject private var viewModel = HomeViewModel.shared
     @State private var hasFetchedNearbyRestaurants = false
-    @State private var hasFetchedWithRealLocation = false
     @State private var isFetchingNearbyRestaurants = false
     @State private var selectedStoreId: String? = nil
     
@@ -70,7 +50,7 @@ struct HomeView: View {
     @State private var currentIsGuest: Bool = true
     @State private var showMemberPassModal: Bool = false
     @State private var selectedOrderType: Int = 0 // 0: Pickup, 1: Delivery
-    @State private var selectedStoreName: String = "Capitol Hill, Seattle"
+    @State private var selectedStoreName: String = ""
     @State private var deliveryAddress: String = "Add a delivery address"
     @State private var selectedPickupOption: String = "In-store pickup"
     @State private var selectedWhenText: String = "ASAP unavailable"
@@ -84,57 +64,23 @@ struct HomeView: View {
     @State private var selectedHomeItemForCustomization: HomeMenuItem? = nil
     @State private var orderSetupInitialTab: Int = 0
     @State private var orderSetupAutoScrollToWhen: Bool = false
-    @State private var favoritesState: [UUID: Bool] = [:]
+    @State private var favoritesState: [Int64: Bool] = [:]
     @State private var pizzaRotation: Double = 0
     
-    // MARK: - Data
+    // MARK: - Computed Display Helpers
     
-    private let favoriteItems: [HomeMenuItem] = [
-        HomeMenuItem(
-            title: "OG PEPPERONI",
-            description: "Tomato sauce, mozzarella, asiago and pepperoni.",
-            price: "$10.99",
-            imageName: "per",
-            tag: "Popular",
-            isVeg: false,
-            isVegan: false,
-            calories: "906 cal",
-            actionTitle: "CUSTOMIZE"
-        ),
-        HomeMenuItem(
-            title: "PERFECT PESTO",
-            description: "Pesto, garlic rub, mozzarella, feta, artichokes, and fresh arugula.",
-            price: "$13.99",
-            imageName: "pesto",
-            tag: "New",
-            isVeg: true,
-            isVegan: false,
-            calories: "800 cal",
-            actionTitle: "CUSTOMIZE"
-        ),
-        HomeMenuItem(
-            title: "NO NAME CAKE",
-            description: "Chocolate cake with vanilla buttercream center and chocolate glaze.",
-            price: "$3.99",
-            imageName: "Desert",
-            tag: "Fan Favorite",
-            isVeg: true,
-            isVegan: false,
-            calories: "760 cal",
-            actionTitle: "+ ADD"
-        ),
-        HomeMenuItem(
-            title: "HOUSE-MADE LEMONADE",
-            description: "Fresh, lightly sweet lemonade.",
-            price: "$2.99",
-            imageName: "free_drink",
-            tag: nil,
-            isVeg: true,
-            isVegan: true,
-            calories: "150 cal",
-            actionTitle: "+ ADD"
-        )
-    ]
+    private var displayedStoreName: String {
+        if !selectedStoreName.isEmpty {
+            return selectedStoreName
+        }
+        if viewModel.isLoading {
+            return "Finding nearby store..."
+        }
+        if locationManager.authorizationStatus == .denied || locationManager.authorizationStatus == .restricted {
+            return "Location permission required"
+        }
+        return "Waiting for location..."
+    }
     
     // MARK: - Body
     
@@ -272,9 +218,9 @@ struct HomeView: View {
         .fullScreenCover(item: $selectedHomeItemForCustomization) { item in
             MenuCustomizationView(
                 pizzaTitle: item.title,
-                pizzaCategory: item.title.uppercased().contains("SALAD") ? "SALADS" : "PIZZAS",
+                pizzaCategory: item.categoryName.isEmpty ? (item.title.uppercased().contains("SALAD") ? "SALADS" : "PIZZAS") : item.categoryName.uppercased(),
                 pizzaDescription: item.description,
-                pizzaImageName: item.imageName,
+                pizzaImageName: "",
                 itemPrice: item.price,
                 showRecipeStyle: false, // Don't show recipe style for particular pizza!
                 onBack: {
@@ -302,38 +248,16 @@ struct HomeView: View {
                 currentIsGuest = isGuest
             }
             
-            // Trigger location permission popup on HomeView if not yet determined
-            if locationManager.authorizationStatus == .notDetermined {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    locationManager.requestLocationPermission()
-                }
-            } else if locationManager.authorizationStatus == .authorizedWhenInUse || locationManager.authorizationStatus == .authorizedAlways {
+            // Location permission is requested in OnboardingView; only start updates / fetch when authorized
+            if locationManager.authorizationStatus == .authorizedWhenInUse || locationManager.authorizationStatus == .authorizedAlways {
                 locationManager.startLocationUpdates()
                 
-                // Fetch nearby restaurants if location is already available
                 if let loc = locationManager.location {
                     loadNearbyRestaurantsAndMenu(
                         latitude: loc.coordinate.latitude,
-                        longitude: loc.coordinate.longitude,
-                        isRealLocation: true
+                        longitude: loc.coordinate.longitude
                     )
                 }
-            } else {
-                // Permission denied/restricted: fall back to default coordinates so nearby restaurants and menu load
-                loadNearbyRestaurantsAndMenu(
-                    latitude: 47.6149,
-                    longitude: -122.3207,
-                    isRealLocation: false
-                )
-            }
-        }
-        .onReceive(locationManager.$authorizationStatus) { status in
-            if (status == .denied || status == .restricted) && !hasFetchedNearbyRestaurants {
-                loadNearbyRestaurantsAndMenu(
-                    latitude: 47.6149,
-                    longitude: -122.3207,
-                    isRealLocation: false
-                )
             }
         }
         .onReceive(locationManager.$location.compactMap { $0 }) { newLocation in
@@ -343,8 +267,7 @@ struct HomeView: View {
             
             loadNearbyRestaurantsAndMenu(
                 latitude: lat,
-                longitude: lon,
-                isRealLocation: true
+                longitude: lon
             )
         }
         .onReceive(viewModel.$nearbyResturants) { restaurants in
@@ -670,9 +593,6 @@ struct HomeView: View {
                 // MARK: Pickup Rows
                 // 1. In-Store Pickup Row
                 Button(action: {
-                    if locationManager.authorizationStatus == .notDetermined {
-                        locationManager.requestLocationPermission()
-                    }
                     orderSetupInitialTab = 0
                     orderSetupAutoScrollToWhen = false
                     showOrderSetup = true
@@ -688,7 +608,7 @@ struct HomeView: View {
                             Text(selectedPickupOption)
                                 .font(.barlowRegular(size: 12))
                                 .foregroundColor(Color("text_gary"))
-                            Text(selectedStoreName)
+                            Text(displayedStoreName)
                                 .font(.barlowBold(size: 15))
                                 .foregroundColor(Color("app_black"))
                         }
@@ -748,9 +668,6 @@ struct HomeView: View {
                 // MARK: Delivery Rows (Matching Snapshot 1)
                 // 1. Delivering From Row
                 Button(action: {
-                    if locationManager.authorizationStatus == .notDetermined {
-                        locationManager.requestLocationPermission()
-                    }
                     orderSetupInitialTab = 1
                     orderSetupAutoScrollToWhen = false
                     showOrderSetup = true
@@ -766,7 +683,7 @@ struct HomeView: View {
                             Text("Delivering from")
                                 .font(.barlowRegular(size: 12))
                                 .foregroundColor(Color("text_gary"))
-                            Text(selectedStoreName)
+                            Text(displayedStoreName)
                                 .font(.barlowBold(size: 15))
                                 .foregroundColor(Color("app_black"))
                         }
@@ -787,9 +704,6 @@ struct HomeView: View {
                 
                 // 2. Deliver To Address Row
                 Button(action: {
-                    if locationManager.authorizationStatus == .notDetermined {
-                        locationManager.requestLocationPermission()
-                    }
                     orderSetupInitialTab = 1
                     orderSetupAutoScrollToWhen = false
                     showOrderSetup = true
@@ -925,23 +839,33 @@ struct HomeView: View {
                 }
             } else if viewModel.categories.isEmpty {
                 HStack(spacing: 10) {
-                    Text(viewModel.errorMessage ?? "No categories available for this store.")
-                        .font(.barlowRegular(size: 13))
-                        .foregroundColor(Color("text_gary"))
+                    Text(
+                        locationManager.location == nil
+                            ? "Location is required to load nearby store categories."
+                            : (viewModel.errorMessage ?? "No categories available for this store.")
+                    )
+                    .font(.barlowRegular(size: 13))
+                    .foregroundColor(Color("text_gary"))
                     Spacer()
-                    Button("Retry") {
-                        let lat = locationManager.location?.coordinate.latitude ?? 47.6149
-                        let lon = locationManager.location?.coordinate.longitude ?? -122.3207
-                        hasFetchedNearbyRestaurants = false
-                        hasFetchedWithRealLocation = false
-                        loadNearbyRestaurantsAndMenu(
-                            latitude: lat,
-                            longitude: lon,
-                            isRealLocation: locationManager.location != nil
-                        )
+                    if let loc = locationManager.location {
+                        Button("Retry") {
+                            hasFetchedNearbyRestaurants = false
+                            loadNearbyRestaurantsAndMenu(
+                                latitude: loc.coordinate.latitude,
+                                longitude: loc.coordinate.longitude
+                            )
+                        }
+                        .font(.barlowSemiBold(size: 13))
+                        .foregroundColor(Color("Button_red"))
+                    } else if locationManager.authorizationStatus == .denied || locationManager.authorizationStatus == .restricted {
+                        Button("Settings") {
+                            if let settingsURL = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(settingsURL)
+                            }
+                        }
+                        .font(.barlowSemiBold(size: 13))
+                        .foregroundColor(Color("Button_red"))
                     }
-                    .font(.barlowSemiBold(size: 13))
-                    .foregroundColor(Color("Button_red"))
                 }
                 .padding(14)
                 .background(
@@ -977,7 +901,7 @@ struct HomeView: View {
                                 onCategorySelected?(category.name)
                             }) {
                                 VStack(spacing: 8) {
-                                    // Circular view with pizza_found background behind image
+                                    // Circular view with pizza_found background behind API image
                                     ZStack {
                                         Circle()
                                             .fill(Color("pizza_found"))
@@ -991,19 +915,17 @@ struct HomeView: View {
                                                         .resizable()
                                                         .scaledToFill()
                                                 default:
-                                                    Image(category.fallbackImageName)
-                                                        .resizable()
-                                                        .scaledToFill()
+                                                    Image(systemName: "fork.knife")
+                                                        .font(.system(size: 18, weight: .medium))
+                                                        .foregroundColor(Color("Button_red"))
                                                 }
                                             }
                                             .frame(width: 48, height: 48)
                                             .clipShape(Circle())
                                         } else {
-                                            Image(category.fallbackImageName)
-                                                .resizable()
-                                                .scaledToFill()
-                                                .frame(width: 48, height: 48)
-                                                .clipShape(Circle())
+                                            Image(systemName: "fork.knife")
+                                                .font(.system(size: 18, weight: .medium))
+                                                .foregroundColor(Color("Button_red"))
                                         }
                                     }
                                     
@@ -1066,15 +988,46 @@ struct HomeView: View {
                 .buttonStyle(PlainButtonStyle())
             }
             
-            Text("Most-ordered in \(selectedStoreName)")
-                .font(.barlowRegular(size: 12.5))
-                .foregroundColor(Color("text_gary"))
-                .padding(.top, -6)
+            if !selectedStoreName.isEmpty {
+                Text("Most-ordered in \(selectedStoreName)")
+                    .font(.barlowRegular(size: 12.5))
+                    .foregroundColor(Color("text_gary"))
+                    .padding(.top, -6)
+            }
             
-            // Item Cards List
-            VStack(spacing: 12) {
-                ForEach(favoriteItems) { item in
-                    menuItemCard(item: item)
+            // Item Cards List (Real-time API Menu Products only)
+            if (viewModel.isLoading || viewModel.isMenuLoading) && viewModel.featuredProducts.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Loading menu items...")
+                        .font(.barlowRegular(size: 13))
+                        .foregroundColor(Color("text_gary"))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color.white)
+                )
+            } else if viewModel.featuredProducts.isEmpty {
+                Text(
+                    locationManager.location == nil
+                        ? "Location is required to load store menu items."
+                        : (viewModel.errorMessage ?? "No menu items available for this store.")
+                )
+                .font(.barlowRegular(size: 13))
+                .foregroundColor(Color("text_gary"))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color.white)
+                )
+            } else {
+                VStack(spacing: 12) {
+                    ForEach(viewModel.featuredProducts) { item in
+                        menuItemCard(item: item)
+                    }
                 }
             }
         }
@@ -1086,18 +1039,38 @@ struct HomeView: View {
         let dietaryColor: Color = item.isVeg ? Color("kale_green") : Color("Button_red")
         
         return HStack(spacing: 0) {
-            // Left Panel (full-height pizza_found background with centered food image)
+            // Left Panel (full-height pizza_found background with centered API food image)
             ZStack(alignment: .topLeading) {
                 Color("pizza_found")
                 
                 VStack {
                     Spacer(minLength: 8)
-                    Image(item.imageName)
-                        .resizable()
-                        .scaledToFill()
+                    if let imageURL = item.imageURL {
+                        AsyncImage(url: imageURL) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image
+                                    .resizable()
+                                    .scaledToFill()
+                            default:
+                                Image(systemName: "fork.knife")
+                                    .font(.system(size: 24, weight: .medium))
+                                    .foregroundColor(Color("Button_red"))
+                            }
+                        }
                         .frame(width: 96, height: 96)
                         .clipShape(Circle())
                         .shadow(color: Color.black.opacity(0.12), radius: 6, x: 0, y: 3)
+                    } else {
+                        Circle()
+                            .fill(Color.white.opacity(0.65))
+                            .frame(width: 96, height: 96)
+                            .overlay(
+                                Image(systemName: "fork.knife")
+                                    .font(.system(size: 24, weight: .medium))
+                                    .foregroundColor(Color("Button_red"))
+                            )
+                    }
                     Spacer(minLength: 8)
                 }
                 .frame(maxWidth: .infinity)
@@ -1156,57 +1129,61 @@ struct HomeView: View {
                 }
                 
                 // Description
-                Text(item.description)
-                    .font(.barlowRegular(size: 13))
-                    .foregroundColor(Color("text_gary"))
-                    .lineLimit(2)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !item.description.isEmpty {
+                    Text(item.description)
+                        .font(.barlowRegular(size: 13))
+                        .foregroundColor(Color("text_gary"))
+                        .lineLimit(2)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 
-                // Dietary Pill & Calorie Row
-                HStack(spacing: 8) {
-                    HStack(spacing: 5) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 3)
-                                .stroke(dietaryColor, lineWidth: 1.2)
-                                .frame(width: 13, height: 13)
-                            
-                            if item.isVeg {
-                                Circle()
-                                    .fill(dietaryColor)
-                                    .frame(width: 6, height: 6)
-                            } else {
-                                Image(systemName: "triangle.fill")
-                                    .font(.system(size: 6))
+                // Dietary Pill & Calorie Row (only shown when API provides them)
+                if item.dietaryLabel != nil || !item.calories.isEmpty {
+                    HStack(spacing: 8) {
+                        if let dietaryLabel = item.dietaryLabel {
+                            HStack(spacing: 5) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 3)
+                                        .stroke(dietaryColor, lineWidth: 1.2)
+                                        .frame(width: 13, height: 13)
+                                    
+                                    Circle()
+                                        .fill(dietaryColor)
+                                        .frame(width: 6, height: 6)
+                                }
+                                
+                                Text(dietaryLabel)
+                                    .font(.barlowSemiBold(size: 12))
                                     .foregroundColor(dietaryColor)
                             }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule()
+                                    .stroke(Color(red: 0xE5 / 255.0, green: 0xDF / 255.0, blue: 0xD3 / 255.0), lineWidth: 1)
+                                    .background(Capsule().fill(Color.white))
+                            )
                         }
                         
-                        Text(item.isVegan ? "Vegan" : (item.isVeg ? "Veg" : "Non-veg"))
-                            .font(.barlowSemiBold(size: 12))
-                            .foregroundColor(dietaryColor)
+                        if !item.calories.isEmpty {
+                            Text(item.calories)
+                                .font(.barlowRegular(size: 12.5))
+                                .foregroundColor(Color("text_gary"))
+                        }
+                        
+                        Spacer()
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(
-                        Capsule()
-                            .stroke(Color(red: 0xE5 / 255.0, green: 0xDF / 255.0, blue: 0xD3 / 255.0), lineWidth: 1)
-                            .background(Capsule().fill(Color.white))
-                    )
-                    
-                    Text(item.calories)
-                        .font(.barlowRegular(size: 12.5))
-                        .foregroundColor(Color("text_gary"))
-                    
-                    Spacer()
+                    .padding(.top, 2)
                 }
-                .padding(.top, 2)
                 
                 // Price & Action Button
                 HStack(alignment: .center) {
-                    Text(item.price)
-                        .font(.oswaldBold(size: 21))
-                        .foregroundColor(Color("app_black"))
+                    if !item.price.isEmpty {
+                        Text(item.price)
+                            .font(.oswaldBold(size: 21))
+                            .foregroundColor(Color("app_black"))
+                    }
                     
                     Spacer()
                     
@@ -1218,6 +1195,17 @@ struct HomeView: View {
                                 selectedHomeItemForCustomization = item
                             }
                         } else {
+                            if let priceVal = item.priceValue {
+                                let calVal = Int(item.calories.components(separatedBy: " ").first ?? "")
+                                CartManager.shared.addItem(
+                                    title: item.title,
+                                    price: priceVal,
+                                    quantity: 1,
+                                    details: item.description,
+                                    calories: calVal,
+                                    imageName: ""
+                                )
+                            }
                             onAddItem?(item)
                         }
                     }) {
@@ -1554,14 +1542,9 @@ struct HomeView: View {
     
     private func loadNearbyRestaurantsAndMenu(
         latitude: Double,
-        longitude: Double,
-        isRealLocation: Bool
+        longitude: Double
     ) {
-        if isRealLocation {
-            guard !hasFetchedWithRealLocation, !isFetchingNearbyRestaurants else { return }
-        } else {
-            guard !hasFetchedNearbyRestaurants, !isFetchingNearbyRestaurants else { return }
-        }
+        guard !hasFetchedNearbyRestaurants, !isFetchingNearbyRestaurants else { return }
 
         isFetchingNearbyRestaurants = true
         let mode: RestaurantDeliveryMode = selectedOrderType == 1 ? .delivery : .pickup
@@ -1576,9 +1559,6 @@ struct HomeView: View {
             isFetchingNearbyRestaurants = false
             if !viewModel.nearbyResturants.isEmpty {
                 hasFetchedNearbyRestaurants = true
-                if isRealLocation {
-                    hasFetchedWithRealLocation = true
-                }
             }
         }
     }

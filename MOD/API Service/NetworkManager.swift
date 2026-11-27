@@ -44,6 +44,10 @@ struct LSAPIEndpoints {
         return "restaurants/\(restaurantId)/menu"
     }
     
+    static func fetchFavouriteInYourArea(for restaurantId: String) -> String {
+        return "restaurants/\(restaurantId)/localfavorites"
+    }
+    
     
     static func getModifierForProduct(for productId: String) -> String {
         return "products/\(productId)/modifiers"

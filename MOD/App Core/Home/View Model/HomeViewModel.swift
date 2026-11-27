@@ -179,9 +179,10 @@ final class HomeViewModel: ObservableObject {
 
         do {
             let parameters: [String: String] = [
-                "lat": "\(latitude)",
-                "long": "\(longitude)",
-                "radius": "\(radius)"
+                "lat": "\(40.7270278)",
+                "long": "\(-73.9918977)",
+                "radius": "\(radius)",
+                "limit": "\(10)"
             ]
 
             let response: NearByResturentsModel = try await LSNetworkManager.shared.get(
@@ -398,6 +399,11 @@ final class HomeViewModel: ObservableObject {
             }
         }
     }
+    
+    
+    
+    
+    
 
     // MARK: - Image Resolution Helpers
 
