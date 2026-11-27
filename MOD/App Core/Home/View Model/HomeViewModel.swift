@@ -54,8 +54,16 @@ final class HomeViewModel: ObservableObject {
     @Published private(set) var menuResturentId: String?
     @Published private(set) var menuDeliveryMode: RestaurantDeliveryMode?
 
+    @Published var localFavorites: LocalFavoritesResponse?
+    @Published var isLocalFavoritesLoading = false
+    @Published var localFavoritesErrorMessage: String?
+    @Published private(set) var localFavoritesRestaurantId: String?
+    @Published private(set) var localFavoritesDeliveryMode: RestaurantDeliveryMode?
+
     private var latestMenuRequestID: UUID?
     private var inFlightMenuKey: String?
+    private var latestLocalFavoritesRequestID: UUID?
+    private var inFlightLocalFavoritesKey: String?
 
     // MARK: - Computed Properties
 
@@ -88,6 +96,68 @@ final class HomeViewModel: ObservableObject {
                 id: category.id,
                 name: trimmedName,
                 imageURL: imageURL
+            )
+        }
+    }
+
+    /// Products mapped dynamically from the Local Favorites API response (no static fallback)
+    var favoriteAreaProducts: [HomeMenuItem] {
+        guard let products = localFavorites?.products else { return [] }
+        let baseImagePath = localFavorites?.imagePath
+
+        let sortedProducts = products.enumerated().sorted { lhs, rhs in
+            switch (lhs.element.rank, rhs.element.rank) {
+            case let (lRank?, rRank?) where lRank != rRank:
+                return lRank < rRank
+            default:
+                return lhs.offset < rhs.offset
+            }
+        }.map { $0.element }
+
+        return sortedProducts.compactMap { product in
+            guard product.availability?.isDisabled != true else { return nil }
+            let rawName = product.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !rawName.isEmpty, let productId = product.id else { return nil }
+
+            let desc = (product.shortDescription?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                ? (product.shortDescription ?? "")
+                : (product.description ?? "")
+
+            let priceText = product.cost.map { String(format: "$%.2f", $0) } ?? ""
+            let imageURL = Self.resolveLocalFavoriteImageURL(product: product, baseImagePath: baseImagePath)
+            let caloriesText = Self.formatCalories(
+                base: product.baseCalories,
+                max: product.maxCalories,
+                separator: product.caloriesSeparator
+            )
+            let tagText = product.menuItemLabels?.first(where: { !($0.name ?? "").isEmpty })?.name
+
+            let labels = (product.menuItemLabels ?? []).compactMap { ($0.code ?? $0.name)?.lowercased() }
+            let isVegan = labels.contains { $0.contains("vegan") }
+            let isVeg = isVegan || labels.contains { $0.contains("vegetarian") || $0 == "veg" }
+            let dietaryLabel: String? = isVegan ? "Vegan" : (isVeg ? "Veg" : nil)
+
+            let matchedCategoryName = menu?.categories?.first(where: { category in
+                category.products?.contains(where: { $0.id == productId }) == true
+            })?.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+            let lowerCategoryOrName = (matchedCategoryName.isEmpty ? rawName : matchedCategoryName).lowercased()
+            let actionTitle = (lowerCategoryOrName.contains("pizza") || lowerCategoryOrName.contains("salad")) ? "CUSTOMIZE" : "+ ADD"
+
+            return HomeMenuItem(
+                id: productId,
+                title: rawName.uppercased(),
+                categoryName: matchedCategoryName,
+                description: desc,
+                priceValue: product.cost,
+                price: priceText,
+                imageURL: imageURL,
+                tag: tagText,
+                dietaryLabel: dietaryLabel,
+                isVeg: isVeg,
+                isVegan: isVegan,
+                calories: caloriesText,
+                actionTitle: actionTitle
             )
         }
     }
@@ -238,7 +308,9 @@ final class HomeViewModel: ObservableObject {
 
                 let targetRestaurantId = selectedRestaurantId ?? nearestId
                 let mode = deliveryMode ?? currentDeliveryMode
-                await fetchMenu(for: targetRestaurantId, deliveryMode: mode)
+                async let menuTask: Void = fetchMenu(for: targetRestaurantId, deliveryMode: mode)
+                async let favoritesTask: Void = fetchLocalFavorites(for: targetRestaurantId, deliveryMode: mode)
+                _ = await (menuTask, favoritesTask)
             }
         } catch is CancellationError {
             isLoading = false
@@ -278,11 +350,13 @@ final class HomeViewModel: ObservableObject {
 
         let mode = currentDeliveryMode
         guard !trimmedId.isEmpty else { return }
-        if menuResturentId == trimmedId && menuDeliveryMode == mode && menu != nil {
-            return
-        }
 
-        await fetchMenu(for: trimmedId, deliveryMode: mode)
+        let needsMenu = (menuResturentId != trimmedId || menuDeliveryMode != mode || menu == nil)
+        let needsFavorites = (localFavoritesRestaurantId != trimmedId || localFavoritesDeliveryMode != mode || localFavorites == nil)
+
+        async let menuTask: Void = needsMenu ? fetchMenu(for: trimmedId, deliveryMode: mode) : ()
+        async let favoritesTask: Void = needsFavorites ? fetchLocalFavorites(for: trimmedId, deliveryMode: mode) : ()
+        _ = await (menuTask, favoritesTask)
     }
 
     func fetchMenu(
@@ -399,11 +473,92 @@ final class HomeViewModel: ObservableObject {
             }
         }
     }
-    
-    
-    
-    
-    
+
+    // MARK: - Local Favorites (Favorites In Your Area) API
+
+    func fetchLocalFavorites(
+        for restaurantId: Int,
+        deliveryMode: RestaurantDeliveryMode
+    ) async {
+        await fetchLocalFavorites(for: String(restaurantId), deliveryMode: deliveryMode)
+    }
+
+    func fetchLocalFavorites(
+        for restaurantId: String,
+        deliveryMode: RestaurantDeliveryMode
+    ) async {
+        let trimmedId = restaurantId.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !trimmedId.isEmpty else {
+            localFavoritesErrorMessage = "Invalid restaurant."
+            return
+        }
+
+        let requestKey = "\(trimmedId)_\(deliveryMode.rawValue)"
+        if isLocalFavoritesLoading && inFlightLocalFavoritesKey == requestKey {
+            return
+        }
+
+        let requestID = UUID()
+        latestLocalFavoritesRequestID = requestID
+        inFlightLocalFavoritesKey = requestKey
+        isLocalFavoritesLoading = true
+        localFavoritesErrorMessage = nil
+
+        defer {
+            if latestLocalFavoritesRequestID == requestID {
+                isLocalFavoritesLoading = false
+                inFlightLocalFavoritesKey = nil
+            }
+        }
+
+        do {
+            let parameters: [String: String] = [
+                "deliverymode": deliveryMode.rawValue
+            ]
+
+            let response: LocalFavoritesResponse =
+                try await LSNetworkManager.shared.get(
+                    LSAPIEndpoints.fetchFavouriteInYourArea(for: trimmedId),
+                    parameters: parameters,
+                    apiType: .olo,
+                    requiresAuth: false
+                )
+
+            guard !Task.isCancelled, latestLocalFavoritesRequestID == requestID else { return }
+
+            localFavorites = response
+            localFavoritesRestaurantId = trimmedId
+            localFavoritesDeliveryMode = deliveryMode
+
+            let productCount = response.products?.count ?? 0
+            LSLogger.info(
+                """
+                Local Favorites loaded:
+                Restaurant: \(trimmedId)
+                Delivery Mode: \(deliveryMode.rawValue)
+                Products: \(productCount)
+                """
+            )
+        } catch is CancellationError {
+            return
+        } catch {
+            guard latestLocalFavoritesRequestID == requestID else { return }
+
+            if let networkError = error as? LSNetworkError {
+                localFavoritesErrorMessage = networkError.customerDisplayMessage
+                LSLogger.error(
+                    "Local Favorites API Error: status=\(networkError.statusCode.map(String.init) ?? "n/a"), OLO num=\(networkError.oloErrorNumber.map(String.init) ?? "none")"
+                )
+            } else if let urlError = error as? URLError,
+                      urlError.code == .notConnectedToInternet {
+                localFavoritesErrorMessage = "No internet connection."
+            } else {
+                localFavoritesErrorMessage = error.localizedDescription
+                LSLogger.error("Local Favorites API Error: \(error.localizedDescription)")
+            }
+        }
+    }
 
     // MARK: - Image Resolution Helpers
 
@@ -435,6 +590,30 @@ final class HomeViewModel: ObservableObject {
         }
         if let filename = product.imagefilename,
            let url = buildImageURL(basePath: baseImagePath, filename: filename) {
+            return url
+        }
+        return nil
+    }
+
+    private static func resolveLocalFavoriteImageURL(
+        product: LocalFavoriteProduct,
+        baseImagePath: String?
+    ) -> URL? {
+        if let images = product.images, !images.isEmpty {
+            let preferred = images.first(where: { $0.isDefault == true }) ?? images.first
+            if let urlString = preferred?.url?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !urlString.isEmpty,
+               let directURL = URL(string: urlString),
+               directURL.scheme != nil {
+                return directURL
+            }
+            if let fileName = preferred?.fileName,
+               let builtURL = buildImageURL(basePath: baseImagePath, filename: fileName) {
+                return builtURL
+            }
+        }
+        if let fileName = product.imageFileName,
+           let url = buildImageURL(basePath: baseImagePath, filename: fileName) {
             return url
         }
         return nil

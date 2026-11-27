@@ -995,11 +995,11 @@ struct HomeView: View {
                     .padding(.top, -6)
             }
             
-            // Item Cards List (Real-time API Menu Products only)
-            if (viewModel.isLoading || viewModel.isMenuLoading) && viewModel.featuredProducts.isEmpty {
+            // Item Cards List (Real-time Local Favorites API only)
+            if (viewModel.isLoading || viewModel.isLocalFavoritesLoading) && viewModel.favoriteAreaProducts.isEmpty {
                 HStack(spacing: 10) {
                     ProgressView()
-                    Text("Loading menu items...")
+                    Text("Loading favorites in your area...")
                         .font(.barlowRegular(size: 13))
                         .foregroundColor(Color("text_gary"))
                 }
@@ -1009,11 +1009,11 @@ struct HomeView: View {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(Color.white)
                 )
-            } else if viewModel.featuredProducts.isEmpty {
+            } else if viewModel.favoriteAreaProducts.isEmpty {
                 Text(
                     locationManager.location == nil
-                        ? "Location is required to load store menu items."
-                        : (viewModel.errorMessage ?? "No menu items available for this store.")
+                        ? "Location is required to load favorites in your area."
+                        : (viewModel.localFavoritesErrorMessage ?? "No local favorites available for this store.")
                 )
                 .font(.barlowRegular(size: 13))
                 .foregroundColor(Color("text_gary"))
@@ -1025,7 +1025,7 @@ struct HomeView: View {
                 )
             } else {
                 VStack(spacing: 12) {
-                    ForEach(viewModel.featuredProducts) { item in
+                    ForEach(viewModel.favoriteAreaProducts) { item in
                         menuItemCard(item: item)
                     }
                 }
@@ -1570,7 +1570,9 @@ struct HomeView: View {
         guard let activeId, !activeId.isEmpty else { return }
         let mode: RestaurantDeliveryMode = selectedOrderType == 1 ? .delivery : .pickup
         Task {
-            await viewModel.fetchMenu(for: activeId, deliveryMode: mode)
+            async let menuTask: Void = viewModel.fetchMenu(for: activeId, deliveryMode: mode)
+            async let favoritesTask: Void = viewModel.fetchLocalFavorites(for: activeId, deliveryMode: mode)
+            _ = await (menuTask, favoritesTask)
         }
     }
 
