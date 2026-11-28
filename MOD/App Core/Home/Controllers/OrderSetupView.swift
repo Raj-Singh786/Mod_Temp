@@ -7,6 +7,7 @@
 
 import SwiftUI
 import Foundation
+import CoreLocation
 
 // MARK: - Store Model
 
@@ -14,6 +15,7 @@ struct OrderStoreItem: Identifiable, Equatable {
     let id: String
     let name: String
     let cityState: String
+    let zipCode: String
     let distance: String
     let isNearest: Bool
     let address: String
@@ -103,6 +105,7 @@ struct OrderSetupView: View {
     
     // MARK: - State
     
+    @ObservedObject private var homeViewModel = HomeViewModel.shared
     @State private var selectedOrderType: Int = 0 // 0: Pickup, 1: Delivery
     @State private var searchZipCode: String = ""
     @State private var selectedStoreId: String = ""
@@ -190,18 +193,44 @@ struct OrderSetupView: View {
     
     // MARK: - Store List
     
+    private var trimmedSearchQuery: String {
+        searchZipCode.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    
+    private var isZipSearchActive: Bool {
+        !trimmedSearchQuery.isEmpty
+    }
+    
     private var stores: [OrderStoreItem] {
-        dynamicStores
+        if !dynamicStores.isEmpty {
+            return dynamicStores
+        }
+        return homeViewModel.orderStoreItems(userLocation: LSLocationManager.shared.location)
     }
     
     private var displayedStores: [OrderStoreItem] {
         let list = stores
-        let query = searchZipCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let query = trimmedSearchQuery.lowercased()
         guard !query.isEmpty else { return list }
-        return list.filter {
-            $0.name.lowercased().contains(query) ||
-            $0.cityState.lowercased().contains(query) ||
-            $0.address.lowercased().contains(query)
+        
+        let isNumericZip = query.allSatisfy { $0.isNumber || $0 == "-" }
+        let filtered = list.filter { store in
+            let zipLower = store.zipCode.lowercased()
+            if isNumericZip {
+                return zipLower.contains(query) || store.address.lowercased().contains(query)
+            }
+            return zipLower.contains(query) ||
+                store.name.lowercased().contains(query) ||
+                store.cityState.lowercased().contains(query) ||
+                store.address.lowercased().contains(query)
+        }
+        
+        return filtered.sorted { lhs, rhs in
+            let lhsZip = lhs.zipCode.lowercased()
+            let rhsZip = rhs.zipCode.lowercased()
+            let lhsRank = lhsZip == query ? 0 : (lhsZip.hasPrefix(query) ? 1 : 2)
+            let rhsRank = rhsZip == query ? 0 : (rhsZip.hasPrefix(query) ? 1 : 2)
+            return lhsRank < rhsRank
         }
     }
     
@@ -334,7 +363,19 @@ struct OrderSetupView: View {
                 selectedPickupOptionId = opt.id
             }
         }
+        .task {
+            if homeViewModel.nearbyResturants.isEmpty,
+               let loc = LSLocationManager.shared.location {
+                await homeViewModel.fetchNearbyResturants(
+                    latitude: loc.coordinate.latitude,
+                    longitude: loc.coordinate.longitude
+                )
+            }
+        }
         .onChange(of: dynamicStores) { _ in
+            syncSelectedStore()
+        }
+        .onChange(of: homeViewModel.nearbyResturants.count) { _ in
             syncSelectedStore()
         }
         .sheet(isPresented: $showNewAddressSheet) {
@@ -475,10 +516,30 @@ struct OrderSetupView: View {
             
             // Search by ZIP code & Search Button
             HStack(spacing: 8) {
-                HStack {
+                HStack(spacing: 6) {
                     TextField("Search by ZIP code", text: $searchZipCode)
                         .font(.barlowRegular(size: 14))
                         .foregroundColor(Color("app_black"))
+                        .keyboardType(.numbersAndPunctuation)
+                        .submitLabel(.search)
+                        .onSubmit {
+                            performZipSearch()
+                        }
+                    
+                    if !searchZipCode.isEmpty {
+                        Button(action: {
+                            withAnimation {
+                                searchZipCode = ""
+                                isLocationFilterActive = true
+                            }
+                            syncSelectedStore()
+                        }) {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 15))
+                                .foregroundColor(Color.gray.opacity(0.6))
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                    }
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 42)
@@ -490,7 +551,7 @@ struct OrderSetupView: View {
                 
                 // Black Search Button
                 Button(action: {
-                    // Filter or search action
+                    performZipSearch()
                 }) {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
@@ -512,7 +573,9 @@ struct OrderSetupView: View {
             
             // USE MY CURRENT LOCATION Button
             Button(action: {
+                dismissKeyboard()
                 withAnimation {
+                    searchZipCode = ""
                     isLocationFilterActive = true
                     if let nearest = stores.first {
                         selectedStoreId = nearest.id
@@ -539,7 +602,7 @@ struct OrderSetupView: View {
             .buttonStyle(PlainButtonStyle())
             
             // Nearest Location Banner
-            if isLocationFilterActive, let nearestStore = stores.first {
+            if !isZipSearchActive, isLocationFilterActive, let nearestStore = stores.first {
                 HStack(alignment: .center, spacing: 8) {
                     Image("map12")
                         .resizable()
@@ -583,7 +646,7 @@ struct OrderSetupView: View {
             }
             
             // Stores List
-            if dynamicStores.isEmpty && isLoadingStores {
+            if stores.isEmpty && (isLoadingStores || homeViewModel.isLoading) {
                 HStack(spacing: 10) {
                     ProgressView()
                     Text("Finding nearby restaurants...")
@@ -594,12 +657,21 @@ struct OrderSetupView: View {
                 .padding(.vertical, 20)
             } else if displayedStores.isEmpty {
                 VStack(spacing: 6) {
-                    Text("No nearby restaurants found.")
-                        .font(.barlowSemiBold(size: 14))
-                        .foregroundColor(Color("app_black"))
-                    Text("Enable location access to load nearby stores.")
-                        .font(.barlowRegular(size: 12.5))
-                        .foregroundColor(Color("text_gary"))
+                    Text(
+                        isZipSearchActive
+                            ? "No nearby restaurants found for \"\(trimmedSearchQuery)\"."
+                            : "No nearby restaurants found."
+                    )
+                    .font(.barlowSemiBold(size: 14))
+                    .foregroundColor(Color("app_black"))
+                    Text(
+                        isZipSearchActive
+                            ? "Try a different ZIP code or tap Use My Current Location."
+                            : (homeViewModel.errorMessage ?? "Enable location access to load nearby stores.")
+                    )
+                    .font(.barlowRegular(size: 12.5))
+                    .foregroundColor(Color("text_gary"))
+                    .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.vertical, 20)
@@ -613,8 +685,27 @@ struct OrderSetupView: View {
         }
     }
     
+    private func performZipSearch() {
+        dismissKeyboard()
+        withAnimation {
+            isLocationFilterActive = false
+        }
+        if let firstMatch = displayedStores.first(where: { $0.isAvailable }) ?? displayedStores.first,
+           !displayedStores.contains(where: { $0.id == selectedStoreId }) {
+            selectedStoreId = firstMatch.id
+            onStoreChange?(firstMatch, selectedOrderType)
+        }
+    }
+    
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+    
     private func syncSelectedStore() {
-        let activeStores = stores
+        let activeStores = isZipSearchActive ? displayedStores : stores
+        if !selectedStoreId.isEmpty, activeStores.contains(where: { $0.id == selectedStoreId }) {
+            return
+        }
         if let currentStoreId, activeStores.contains(where: { $0.id == currentStoreId }) {
             selectedStoreId = currentStoreId
         } else if let matched = activeStores.first(where: { currentStoreName.contains($0.name) }) {

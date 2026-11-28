@@ -61,6 +61,7 @@ struct HomeView: View {
     @State private var showOrderSetup: Bool = false
     @State private var showMenuView: Bool = false
     @State private var showBuildYourPizzaHero: Bool = false
+    @State private var showFavouritePizzas: Bool = false
     @State private var selectedHomeItemForCustomization: HomeMenuItem? = nil
     @State private var orderSetupInitialTab: Int = 0
     @State private var orderSetupAutoScrollToWhen: Bool = false
@@ -235,6 +236,20 @@ struct HomeView: View {
                 tierName: userTier,
                 onDismiss: {
                     showMemberPassModal = false
+                }
+            )
+        }
+        .fullScreenCover(isPresented: $showFavouritePizzas) {
+            FavouritePizzaListView(
+                showHeader: true,
+                onBack: {
+                    showFavouritePizzas = false
+                },
+                onCartTap: onCartTap,
+                onStarTap: onProfileTap,
+                onBuildNewPizza: {
+                    showFavouritePizzas = false
+                    switchToTab(1)
                 }
             )
         }
@@ -1655,7 +1670,10 @@ struct HomeView: View {
             utilityRow(
                 icon: "suit.heart",
                 title: "Saved pizzas & favorites",
-                subtitle: "2 saved · 1 favorite"
+                subtitle: "2 saved · 1 favorite",
+                action: {
+                    showFavouritePizzas = true
+                }
             )
             
             Divider()
@@ -1685,8 +1703,8 @@ struct HomeView: View {
         )
     }
     
-    private func utilityRow(icon: String, title: String, subtitle: String) -> some View {
-        Button(action: {}) {
+    private func utilityRow(icon: String, title: String, subtitle: String, action: @escaping () -> Void = {}) -> some View {
+        Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: icon)
                     .font(.system(size: 17))

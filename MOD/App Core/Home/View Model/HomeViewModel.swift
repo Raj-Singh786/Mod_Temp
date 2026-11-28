@@ -681,6 +681,7 @@ final class HomeViewModel: ObservableObject {
             let city = restaurant.city ?? ""
             let state = restaurant.state ?? ""
             let cityState = [city, state].filter { !$0.isEmpty }.joined(separator: ", ")
+            let zipCode = restaurant.zip?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
             // Format distance string
             let distanceString: String = {
@@ -726,6 +727,7 @@ final class HomeViewModel: ObservableObject {
                 id: id,
                 name: name,
                 cityState: cityState,
+                zipCode: zipCode,
                 distance: distanceString,
                 isNearest: index == 0, // Most nearest is at index 0
                 address: address,
