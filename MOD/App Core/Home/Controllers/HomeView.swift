@@ -810,8 +810,7 @@ struct HomeView: View {
                 Spacer()
                 
                 Button(action: {
-                    MenuCoordinator.shared.selectCategoryAndOpenMenu(.all)
-                    showMenuView = true
+                    openMenu(categoryId: nil, categoryName: nil)
                     onFullMenuTap?()
                 }) {
                     HStack(spacing: 3) {
@@ -892,27 +891,7 @@ struct HomeView: View {
                     HStack(spacing: 14) {
                         ForEach(viewModel.categories) { category in
                             Button(action: {
-                                let lower = category.name.lowercased()
-                                let selectedCat: MenuCategory
-                                if lower.contains("pizza") {
-                                    selectedCat = .pizzas
-                                } else if lower.contains("salad") {
-                                    selectedCat = .salads
-                                } else if lower.contains("side") || lower.contains("bread") || lower.contains("share") {
-                                    selectedCat = .sides
-                                } else if lower.contains("dessert") || lower.contains("sweet") || lower.contains("cake") {
-                                    selectedCat = .desserts
-                                } else if lower.contains("kid") {
-                                    selectedCat = .kidsMeal
-                                } else if lower.contains("drink") || lower.contains("beverage") {
-                                    selectedCat = .beverages
-                                } else if lower.contains("extra") || lower.contains("dip") || lower.contains("sauce") {
-                                    selectedCat = .extra
-                                } else {
-                                    selectedCat = .all
-                                }
-                                MenuCoordinator.shared.selectCategoryAndOpenMenu(selectedCat)
-                                showMenuView = true
+                                openMenu(categoryId: category.id, categoryName: category.name)
                                 onCategorySelected?(category.name)
                             }) {
                                 VStack(spacing: 8) {
@@ -988,8 +967,7 @@ struct HomeView: View {
                 Spacer()
                 
                 Button(action: {
-                    MenuCoordinator.shared.selectCategoryAndOpenMenu(.all)
-                    showMenuView = true
+                    openMenu(categoryId: nil, categoryName: nil)
                     onFullMenuTap?()
                 }) {
                     HStack(spacing: 3) {
@@ -1588,6 +1566,17 @@ struct HomeView: View {
             async let menuTask: Void = viewModel.fetchMenu(for: activeId, deliveryMode: mode)
             async let favoritesTask: Void = viewModel.fetchLocalFavorites(for: activeId, deliveryMode: mode)
             _ = await (menuTask, favoritesTask)
+        }
+    }
+
+    private func openMenu(categoryId: Int64?, categoryName: String?) {
+        MenuCoordinator.shared.selectAPICategoryAndOpenMenu(id: categoryId, name: categoryName)
+        if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+           let rootNav = windowScene.windows.first?.rootViewController as? UINavigationController,
+           rootNav.viewControllers.first is UITabBarController {
+            // Active tab switches to Menu (Tab 1) via selectMenuTabWithCategory
+        } else {
+            showMenuView = true
         }
     }
 

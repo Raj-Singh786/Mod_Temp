@@ -74,21 +74,49 @@ enum DietaryFilter: String, CaseIterable, Identifiable, Hashable {
     var title: String { rawValue }
 }
 
-// MARK: - Menu Item Model
+// MARK: - Menu Item & Category Section Models
+
+struct MenuCategorySection: Identifiable, Equatable {
+    let id: Int64
+    let name: String
+    let items: [MenuItemModel]
+
+    var sectionTitle: String {
+        name.uppercased()
+    }
+
+    var accentColor: Color {
+        let lower = name.lowercased()
+        if lower.contains("salad") {
+            return Color("kale_green")
+        } else if lower.contains("side") || lower.contains("bread") || lower.contains("share") {
+            return Color(red: 0x9E / 255.0, green: 0x66 / 255.0, blue: 0x22 / 255.0)
+        } else if lower.contains("kid") {
+            return Color(red: 0xE0 / 255.0, green: 0x7A / 255.0, blue: 0x2F / 255.0)
+        } else if lower.contains("drink") || lower.contains("beverage") {
+            return Color(red: 0x36 / 255.0, green: 0x82 / 255.0, blue: 0xA3 / 255.0)
+        }
+        return Color("Button_red")
+    }
+}
 
 struct MenuItemModel: Identifiable, Equatable {
     let id: String
+    let productId: Int64
+    let categoryId: Int64
+    let categoryName: String
     let title: String
-    let category: MenuCategory
     let description: String
+    let priceValue: Double?
     let price: String
-    let imageName: String
+    let imageURL: URL?
     let tag: String?
     let isVeg: Bool
     let isVegan: Bool
     let calories: String
     let isSoldOut: Bool
-    var isFavorite: Bool
+    let requiresCustomization: Bool
+    var isFavorite: Bool = false
 }
 
 // MARK: - Menu Coordinator Singleton
@@ -99,12 +127,29 @@ final class MenuCoordinator: ObservableObject {
     let objectWillChange = ObservableObjectPublisher()
     
     @Published var selectedCategory: MenuCategory = .all
+    @Published var selectedCategoryId: Int64? = nil
+    @Published var selectedCategoryName: String? = nil
     @Published var searchQuery: String = ""
     @Published var selectedDietaryFilter: DietaryFilter = .all
     
     func selectCategoryAndOpenMenu(_ category: MenuCategory) {
         selectedCategory = category
+        selectedCategoryId = nil
+        selectedCategoryName = category == .all ? nil : category.title
         NotificationCenter.default.post(name: .selectMenuTabWithCategory, object: category)
+    }
+
+    func selectAPICategoryAndOpenMenu(id: Int64?, name: String?) {
+        selectedCategoryId = id
+        selectedCategoryName = name
+        selectedCategory = .all
+        NotificationCenter.default.post(name: .selectMenuTabWithCategory, object: name)
+    }
+
+    func resetToAll() {
+        selectedCategory = .all
+        selectedCategoryId = nil
+        selectedCategoryName = nil
     }
 }
 
@@ -131,7 +176,7 @@ struct MenuView: View {
     @State private var showGroupCustomizationSheet: Bool = false
     
     @State private var selectedOrderType: Int = 0 // 0: Pickup, 1: Delivery
-    @State private var storeName: String = "Capitol Hill, Seattle"
+    @State private var storeName: String = ""
     @State private var pickupOption: String = "In-store pickup at"
     @State private var deliveryAddress: String = "Add a delivery address"
     @State private var whenText: String = "ASAP unavailable"
@@ -142,472 +187,35 @@ struct MenuView: View {
     @State private var orderSetupInitialTab: Int = 0
     @State private var orderSetupAutoScrollToWhen: Bool = false
     
-    @State private var activeCategory: MenuCategory = .all
+    @State private var activeCategoryId: Int64? = nil
     @State private var activeDietFilter: DietaryFilter = .all
     @State private var searchText: String = ""
-    @State private var favoritesState: [String: Bool] = [
-        "maddy": true
-    ]
+    @State private var favoritesState: [String: Bool] = [:]
     
-    // MARK: - Full Menu Items Catalog
+    // MARK: - Dynamic Menu Categories & Items (FetchMenu API)
     
-    private let allMenuItems: [MenuItemModel] = [
-        // MARK: Pizzas
-        MenuItemModel(
-            id: "og_pepperoni",
-            title: "OG PEPPERONI",
-            category: .pizzas,
-            description: "Tomato sauce, mozzarella, asiago and pepperoni.",
-            price: "$10.99",
-            imageName: "per",
-            tag: "Popular",
-            isVeg: false,
-            isVegan: false,
-            calories: "906 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "one_topping",
-            title: "ONE TOPPING",
-            category: .pizzas,
-            description: "Everyday value: sauce, cheese and your one favorite topping.",
-            price: "$8.99",
-            imageName: "pizza1",
-            tag: "Value",
-            isVeg: false,
-            isVegan: false,
-            calories: "860 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "maddy",
-            title: "MADDY'S FAVORITE",
-            category: .pizzas,
-            description: "Tomato sauce, mozzarella and asiago. Simple, cheesy, perfect.",
-            price: "$9.99",
-            imageName: "marg",
-            tag: nil,
-            isVeg: true,
-            isVegan: false,
-            calories: "682 cal",
-            isSoldOut: false,
-            isFavorite: true
-        ),
-        MenuItemModel(
-            id: "mike_fav",
-            title: "MIKE'S FAVORITE",
-            category: .pizzas,
-            description: "Tomato sauce, mozzarella, parmesan, ricotta, and spicy chicken sausage.",
-            price: "$12.99",
-            imageName: "pizza4",
-            tag: "Sold out",
-            isVeg: false,
-            isVegan: false,
-            calories: "940 cal",
-            isSoldOut: true,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "perfect_pesto",
-            title: "PERFECT PESTO",
-            category: .pizzas,
-            description: "Pesto, garlic rub, mozzarella, feta, artichokes, and fresh arugula.",
-            price: "$13.99",
-            imageName: "pesto",
-            tag: "New",
-            isVeg: true,
-            isVegan: false,
-            calories: "800 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "calexico",
-            title: "CALEXICO",
-            category: .pizzas,
-            description: "Red sauce, mozzarella, gorgonzola, chicken, jalapenos, hot buffalo finish.",
-            price: "$12.99",
-            imageName: "pizza3 1",
-            tag: nil,
-            isVeg: false,
-            isVegan: false,
-            calories: "890 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "caspian",
-            title: "CASPIAN",
-            category: .pizzas,
-            description: "BBQ sauce, mozzarella, gorgonzola, chicken, red onion, BBQ swirl.",
-            price: "$12.99",
-            imageName: "pizza2 1",
-            tag: nil,
-            isVeg: false,
-            isVegan: false,
-            calories: "920 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "lucy_sunshine",
-            title: "LUCY SUNSHINE",
-            category: .pizzas,
-            description: "Garlic rub, mozzarella, parmesan, artichokes, red sauce dollops.",
-            price: "$11.99",
-            imageName: "pizza5",
-            tag: "Popular",
-            isVeg: true,
-            isVegan: false,
-            calories: "730 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "mad_dog",
-            title: "MAD DOG",
-            category: .pizzas,
-            description: "Red sauce, mozzarella, pepperoni, mild sausage, ground beef.",
-            price: "$13.49",
-            imageName: "pizza6",
-            tag: nil,
-            isVeg: false,
-            isVegan: false,
-            calories: "980 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "dillon_james",
-            title: "DILLON JAMES",
-            category: .pizzas,
-            description: "Red sauce, garlic rub, mozzarella, asiago, fresh basil, sliced tomatoes.",
-            price: "$11.99",
-            imageName: "pizza7",
-            tag: nil,
-            isVeg: true,
-            isVegan: false,
-            calories: "710 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "create_own_pizza",
-            title: "CREATE YOUR OWN PIZZA",
-            category: .pizzas,
-            description: "Any sauce, any cheese, unlimited toppings all for one flat price.",
-            price: "$11.99",
-            imageName: "yourOwnPizza",
-            tag: "Top Pick",
-            isVeg: true,
-            isVegan: false,
-            calories: "Custom cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        
-        // MARK: Salads
-        MenuItemModel(
-            id: "mod_salad",
-            title: "THE MOD SALAD",
-            category: .salads,
-            description: "Build your own on romaine or mixed greens with 40+ toppings.",
-            price: "$8.99",
-            imageName: "salad",
-            tag: nil,
-            isVeg: true,
-            isVegan: true,
-            calories: "Custom cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "caesar_salad",
-            title: "CAESAR",
-            category: .salads,
-            description: "Romaine, Caesar dressing, asiago, parmesan and croutons.",
-            price: "$8.99",
-            imageName: "salad2",
-            tag: nil,
-            isVeg: true,
-            isVegan: false,
-            calories: "428 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "garden_salad",
-            title: "GARDEN SALAD",
-            category: .salads,
-            description: "Romaine, mixed greens, diced tomatoes, cucumbers, sherry dijon vinaigrette.",
-            price: "$8.99",
-            imageName: "farm",
-            tag: nil,
-            isVeg: true,
-            isVegan: true,
-            calories: "340 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "med_salad",
-            title: "MEDITERRANEAN SALAD",
-            category: .salads,
-            description: "Romaine, feta, kalamata olives, diced tomatoes, cucumber, red onion.",
-            price: "$9.99",
-            imageName: "veg",
-            tag: "Popular",
-            isVeg: true,
-            isVegan: false,
-            calories: "480 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        
-        // MARK: Sides
-        MenuItemModel(
-            id: "garlic_bread",
-            title: "CHEESY GARLIC BREAD",
-            category: .sides,
-            description: "Warm pizza dough with garlic rub, mozzarella, parmesan, rosemary, red sauce dip.",
-            price: "$5.99",
-            imageName: "garlic_bread",
-            tag: "Popular",
-            isVeg: true,
-            isVegan: false,
-            calories: "620 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "mod_fries",
-            title: "MOD FRIES",
-            category: .sides,
-            description: "Crispy seasoned potato wedges, oven baked golden with choice of dipping sauce.",
-            price: "$4.49",
-            imageName: "fries",
-            tag: nil,
-            isVeg: true,
-            isVegan: true,
-            calories: "410 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "garlic_sticks",
-            title: "GARLIC CRUST STICKS",
-            category: .sides,
-            description: "Signature crust strips brushed with roasted garlic oil and grated parmesan.",
-            price: "$4.99",
-            imageName: "gc",
-            tag: nil,
-            isVeg: true,
-            isVegan: false,
-            calories: "510 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "brownie_sticks",
-            title: "BROWNIE STICKS",
-            category: .sides,
-            description: "Rich fudge baked dessert sticks dusted with powdered sugar.",
-            price: "$4.29",
-            imageName: "brown",
-            tag: nil,
-            isVeg: true,
-            isVegan: false,
-            calories: "490 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        
-        // MARK: Desserts
-        MenuItemModel(
-            id: "no_name_cake",
-            title: "NO NAME CAKE",
-            category: .desserts,
-            description: "Chocolate cake with vanilla buttercream center and rich chocolate glaze.",
-            price: "$3.99",
-            imageName: "Desert",
-            tag: "Fan Favorite",
-            isVeg: true,
-            isVegan: false,
-            calories: "760 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "cinnamon_strips",
-            title: "CINNAMON STRIPS",
-            category: .desserts,
-            description: "Warm dough brushed with butter, cinnamon sugar, and sweet vanilla icing.",
-            price: "$4.99",
-            imageName: "cine",
-            tag: nil,
-            isVeg: true,
-            isVegan: false,
-            calories: "580 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        
-        // MARK: Kids Meal
-        MenuItemModel(
-            id: "kids_pizza_combo",
-            title: "MINI PIZZA COMBO",
-            category: .kidsMeal,
-            description: "6-inch one-topping pizza with juice box and a mini treat.",
-            price: "$6.99",
-            imageName: "combo",
-            tag: "Kids",
-            isVeg: true,
-            isVegan: false,
-            calories: "520 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "kids_slice",
-            title: "KIDS SLICE & DRINK",
-            category: .kidsMeal,
-            description: "Personal kid-size slice, apple slices, and choice of organic milk or juice.",
-            price: "$5.99",
-            imageName: "free_meal",
-            tag: nil,
-            isVeg: true,
-            isVegan: false,
-            calories: "440 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        
-        // MARK: Beverages
-        MenuItemModel(
-            id: "house_lemonade",
-            title: "HOUSE-MADE LEMONADE",
-            category: .beverages,
-            description: "Fresh, lightly sweet house-pressed lemonade with pure cane sugar.",
-            price: "$2.99",
-            imageName: "free_drink",
-            tag: "Fresh",
-            isVeg: true,
-            isVegan: true,
-            calories: "210 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "coke_fountain",
-            title: "COCA-COLA FOUNTAIN",
-            category: .beverages,
-            description: "Choice of fountain sodas: Coca-Cola, Diet Coke, Sprite, Dr Pepper.",
-            price: "$2.79",
-            imageName: "coke",
-            tag: nil,
-            isVeg: true,
-            isVegan: true,
-            calories: "140 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        
-        // MARK: Extra
-        MenuItemModel(
-            id: "hot_honey",
-            title: "MIKE'S HOT HONEY DIP",
-            category: .extra,
-            description: "Honey infused with chili peppers. The perfect sweet-heat pizza drizzle.",
-            price: "$1.25",
-            imageName: "Mike's Hot Honey",
-            tag: "Staff Pick",
-            isVeg: true,
-            isVegan: false,
-            calories: "90 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "ranch_dip",
-            title: "CREAMY RANCH CUP",
-            category: .extra,
-            description: "House-made herb buttermilk ranch dipping sauce.",
-            price: "$0.99",
-            imageName: "Ranch",
-            tag: nil,
-            isVeg: true,
-            isVegan: false,
-            calories: "140 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "balsamic_glaze",
-            title: "BALSAMIC FIG GLAZE",
-            category: .extra,
-            description: "Tangy sweet Italian Modena balsamic glaze reduction.",
-            price: "$1.25",
-            imageName: "Balsamic Fig Glaze",
-            tag: nil,
-            isVeg: true,
-            isVegan: true,
-            calories: "80 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "garlic_dip",
-            title: "ROASTED GARLIC DIP",
-            category: .extra,
-            description: "Slow-roasted whole garlic cloves in extra virgin olive oil.",
-            price: "$1.00",
-            imageName: "Garlic Roasted",
-            tag: nil,
-            isVeg: true,
-            isVegan: true,
-            calories: "110 cal",
-            isSoldOut: false,
-            isFavorite: false
-        ),
-        MenuItemModel(
-            id: "bbq_cup",
-            title: "BBQ DRIZZLE CUP",
-            category: .extra,
-            description: "Sweet smoky hickory BBQ dipping sauce.",
-            price: "$0.99",
-            imageName: "BBQ",
-            tag: nil,
-            isVeg: true,
-            isVegan: true,
-            calories: "70 cal",
-            isSoldOut: false,
-            isFavorite: false
-        )
-    ]
-    
-    // MARK: - Filtered Categories & Items
-    
-    private var visibleCategories: [MenuCategory] {
-        if activeCategory == .all {
-            return MenuCategory.allCases.filter { $0 != .all }
-        } else {
-            return [activeCategory]
-        }
+    private var apiSections: [MenuCategorySection] {
+        homeViewModel.menuCategorySections
     }
     
-    private func items(for category: MenuCategory) -> [MenuItemModel] {
-        allMenuItems.filter { item in
-            guard item.category == category else { return false }
-            
+    private var visibleSections: [MenuCategorySection] {
+        if let activeId = activeCategoryId {
+            return apiSections.filter { $0.id == activeId }
+        }
+        return apiSections
+    }
+    
+    private func items(for section: MenuCategorySection) -> [MenuItemModel] {
+        section.items.filter { item in
             // Search Query Filter
-            if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
-                let q = searchText.lowercased()
+            let trimmedSearch = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedSearch.isEmpty {
+                let q = trimmedSearch.lowercased()
                 let matchesTitle = item.title.lowercased().contains(q)
                 let matchesDesc = item.description.lowercased().contains(q)
                 let matchesTag = item.tag?.lowercased().contains(q) ?? false
-                if !(matchesTitle || matchesDesc || matchesTag) {
+                let matchesCategory = item.categoryName.lowercased().contains(q)
+                if !(matchesTitle || matchesDesc || matchesTag || matchesCategory) {
                     return false
                 }
             }
@@ -624,6 +232,16 @@ struct MenuView: View {
                 return item.isVegan
             }
         }
+    }
+    
+    private var displayedStoreName: String {
+        if !storeName.isEmpty {
+            return storeName
+        }
+        if !homeViewModel.selectedStoreName.isEmpty {
+            return homeViewModel.selectedStoreName
+        }
+        return homeViewModel.nearestRestaurant?.displayName ?? "Select a store"
     }
     
     // MARK: - Body
@@ -678,15 +296,17 @@ struct MenuView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
-            if let initial = initialCategory {
-                activeCategory = initial
-            } else if coordinator.selectedCategory != .all {
-                activeCategory = coordinator.selectedCategory
-            }
+            syncSelectedCategoryFromCoordinator()
             if !homeViewModel.selectedStoreName.isEmpty {
                 storeName = homeViewModel.selectedStoreName
             }
             selectedOrderType = homeViewModel.selectedOrderType
+        }
+        .task {
+            if homeViewModel.menu == nil, !homeViewModel.isMenuLoading,
+               let activeId = homeViewModel.selectedRestaurantId ?? homeViewModel.nearestRestaurant?.id {
+                await homeViewModel.fetchMenu(for: activeId, deliveryMode: homeViewModel.currentDeliveryMode)
+            }
         }
         .onReceive(homeViewModel.$selectedStoreName) { newStoreName in
             if !newStoreName.isEmpty {
@@ -696,9 +316,22 @@ struct MenuView: View {
         .onReceive(homeViewModel.$selectedOrderType) { newOrderType in
             selectedOrderType = newOrderType
         }
-        .onReceive(coordinator.$selectedCategory) { newCategory in
+        .onReceive(homeViewModel.$menu) { _ in
+            syncSelectedCategoryFromCoordinator()
+        }
+        .onReceive(coordinator.$selectedCategoryId) { _ in
             withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                activeCategory = newCategory
+                syncSelectedCategoryFromCoordinator()
+            }
+        }
+        .onReceive(coordinator.$selectedCategoryName) { _ in
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                syncSelectedCategoryFromCoordinator()
+            }
+        }
+        .onReceive(coordinator.$selectedCategory) { _ in
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                syncSelectedCategoryFromCoordinator()
             }
         }
         .sheet(isPresented: $showOrderSetup) {
@@ -751,9 +384,9 @@ struct MenuView: View {
         .fullScreenCover(item: $selectedItemForCustomization) { item in
             MenuCustomizationView(
                 pizzaTitle: item.title,
-                pizzaCategory: (item.category == .salads || item.title.uppercased().contains("SALAD")) ? "SALADS" : "PIZZAS",
+                pizzaCategory: item.categoryName.isEmpty ? (item.title.uppercased().contains("SALAD") ? "SALADS" : "PIZZAS") : item.categoryName.uppercased(),
                 pizzaDescription: item.description,
-                pizzaImageName: item.imageName,
+                pizzaImageName: "",
                 itemPrice: item.price,
                 showRecipeStyle: false, // Recipe style is strictly hidden for particular pizzas in Menu
                 onBack: {
@@ -988,7 +621,7 @@ struct MenuView: View {
                             Text(selectedOrderType == 0 ? pickupOption : "Delivering from")
                                 .font(.barlowRegular(size: 12))
                                 .foregroundColor(Color("text_gary"))
-                            Text(storeName)
+                            Text(displayedStoreName)
                                 .font(.barlowBold(size: 15))
                                 .foregroundColor(Color("app_black"))
                         }
@@ -1059,7 +692,7 @@ struct MenuView: View {
                 .tracking(0.8)
                 .foregroundColor(Color("app_black"))
             
-            Text("\(storeName.components(separatedBy: ",").first ?? storeName) · prices for this store")
+            Text("\(displayedStoreName.components(separatedBy: ",").first ?? displayedStoreName) · prices for this store")
                 .font(.barlowRegular(size: 13))
                 .foregroundColor(Color("text_gary"))
         }
@@ -1104,26 +737,43 @@ struct MenuView: View {
     // MARK: - Horizontal Category Pills
     
     private func categoryPillsRow(scrollProxy: ScrollViewProxy) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(MenuCategory.allCases, id: \.self) { category in
-                    categoryPillButton(category: category)
+        ScrollViewReader { pillProxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    categoryPillButton(categoryId: nil, title: "All")
+                        .id("pill_all")
+                    
+                    ForEach(apiSections) { section in
+                        categoryPillButton(categoryId: section.id, title: section.name)
+                            .id("pill_\(section.id)")
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .onChange(of: activeCategoryId) { newId in
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    if let newId {
+                        pillProxy.scrollTo("pill_\(newId)", anchor: .center)
+                    } else {
+                        pillProxy.scrollTo("pill_all", anchor: .leading)
+                    }
                 }
             }
-            .padding(.vertical, 2)
         }
     }
     
-    private func categoryPillButton(category: MenuCategory) -> some View {
-        let isCatSelected = activeCategory == category
+    private func categoryPillButton(categoryId: Int64?, title: String) -> some View {
+        let isCatSelected = activeCategoryId == categoryId
         
         return Button(action: {
             withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                activeCategory = category
-                coordinator.selectedCategory = category
+                activeCategoryId = categoryId
+                coordinator.selectedCategoryId = categoryId
+                coordinator.selectedCategoryName = categoryId == nil ? nil : title
+                coordinator.selectedCategory = .all
             }
         }) {
-            Text(category.title)
+            Text(title)
                 .font(isCatSelected ? .barlowBold(size: 13.5) : .barlowSemiBold(size: 13.5))
                 .foregroundColor(isCatSelected ? .white : Color("app_black"))
                 .padding(.horizontal, 16)
@@ -1139,6 +789,43 @@ struct MenuView: View {
                 .shadow(color: isCatSelected ? Color("Button_red").opacity(0.2) : Color.black.opacity(0.02), radius: 3, x: 0, y: 1)
         }
         .buttonStyle(PlainButtonStyle())
+    }
+    
+    private func syncSelectedCategoryFromCoordinator() {
+        if let coordId = coordinator.selectedCategoryId,
+           apiSections.contains(where: { $0.id == coordId }) {
+            activeCategoryId = coordId
+            return
+        }
+        
+        let targetName: String? = {
+            if let name = coordinator.selectedCategoryName, !name.isEmpty {
+                return name
+            }
+            if let initial = initialCategory, initial != .all {
+                return initial.title
+            }
+            if coordinator.selectedCategory != .all {
+                return coordinator.selectedCategory.title
+            }
+            return nil
+        }()
+        
+        if let targetName {
+            let lower = targetName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if let exact = apiSections.first(where: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == lower }) {
+                activeCategoryId = exact.id
+            } else if let partial = apiSections.first(where: {
+                let sec = $0.name.lowercased()
+                return sec.contains(lower) || lower.contains(sec)
+            }) {
+                activeCategoryId = partial.id
+            } else {
+                activeCategoryId = nil
+            }
+        } else {
+            activeCategoryId = nil
+        }
     }
     
     // MARK: - Dietary Filter Capsule Bar
@@ -1221,21 +908,73 @@ struct MenuView: View {
     // MARK: - Menu Sections List
     
     private var menuSectionsList: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            ForEach(visibleCategories, id: \.self) { category in
-                let categoryItems = items(for: category)
-                
-                if !categoryItems.isEmpty {
+        let populatedSections = visibleSections.compactMap { section -> (section: MenuCategorySection, items: [MenuItemModel])? in
+            let sectionItems = items(for: section)
+            return sectionItems.isEmpty ? nil : (section, sectionItems)
+        }
+        
+        return VStack(alignment: .leading, spacing: 24) {
+            if homeViewModel.isMenuLoading && apiSections.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Loading menu...")
+                        .font(.barlowMedium(size: 13.5))
+                        .foregroundColor(Color("text_gary"))
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 32)
+            } else if apiSections.isEmpty {
+                VStack(spacing: 10) {
+                    Text(homeViewModel.errorMessage ?? "No menu available for this store.")
+                        .font(.barlowMedium(size: 14))
+                        .foregroundColor(Color("text_gary"))
+                        .multilineTextAlignment(.center)
+                    
+                    if let activeId = homeViewModel.selectedRestaurantId ?? homeViewModel.nearestRestaurant?.id {
+                        Button("Retry") {
+                            Task {
+                                await homeViewModel.fetchMenu(for: activeId, deliveryMode: homeViewModel.currentDeliveryMode)
+                            }
+                        }
+                        .font(.barlowBold(size: 14))
+                        .foregroundColor(Color("Button_red"))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 32)
+            } else if populatedSections.isEmpty {
+                VStack(spacing: 10) {
+                    Text("No matching items found.")
+                        .font(.barlowMedium(size: 14))
+                        .foregroundColor(Color("text_gary"))
+                    
+                    if !searchText.isEmpty || activeDietFilter != .all || activeCategoryId != nil {
+                        Button("Clear filters") {
+                            withAnimation {
+                                searchText = ""
+                                activeDietFilter = .all
+                                activeCategoryId = nil
+                                coordinator.resetToAll()
+                            }
+                        }
+                        .font(.barlowBold(size: 13.5))
+                        .foregroundColor(Color("Button_red"))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 32)
+            } else {
+                ForEach(populatedSections, id: \.section.id) { entry in
                     VStack(alignment: .leading, spacing: 14) {
                         // Section Title & Counter Badge & Accent Underline
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 8) {
-                                Text(category.sectionTitle)
+                                Text(entry.section.sectionTitle)
                                     .font(.oswaldBold(size: 22))
                                     .tracking(0.8)
                                     .foregroundColor(Color("app_black"))
                                 
-                                Text("\(categoryItems.count)")
+                                Text("\(entry.items.count)")
                                     .font(.barlowBold(size: 11.5))
                                     .foregroundColor(Color("text_gary"))
                                     .padding(.horizontal, 7)
@@ -1250,18 +989,18 @@ struct MenuView: View {
                             
                             // Colored Accent Bar (e.g. Red for Pizzas, Green for Salads)
                             RoundedRectangle(cornerRadius: 2)
-                                .fill(category.accentColor)
+                                .fill(entry.section.accentColor)
                                 .frame(width: 44, height: 3)
                         }
                         
                         // Items in this Category
                         VStack(spacing: 12) {
-                            ForEach(categoryItems) { item in
+                            ForEach(entry.items) { item in
                                 menuItemCard(item: item)
                             }
                         }
                     }
-                    .id(category.id)
+                    .id(entry.section.id)
                 }
             }
         }
@@ -1273,19 +1012,39 @@ struct MenuView: View {
         let isFav = favoritesState[item.id] ?? item.isFavorite
         
         return HStack(spacing: 0) {
-            // Left Image Container (Circular cutout food image on pizza_found background matching snapshot)
+            // Left Image Container (Circular cutout food image on pizza_found background)
             ZStack(alignment: .topLeading) {
                 // Background Warm Cream Box
                 Color("pizza_found")
                 
                 VStack {
                     Spacer(minLength: 8)
-                    Image(item.imageName)
-                        .resizable()
-                        .scaledToFill()
+                    if let imageURL = item.imageURL {
+                        AsyncImage(url: imageURL) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image
+                                    .resizable()
+                                    .scaledToFill()
+                            default:
+                                Image(systemName: "fork.knife")
+                                    .font(.system(size: 24, weight: .medium))
+                                    .foregroundColor(Color("Button_red"))
+                            }
+                        }
                         .frame(width: 96, height: 96)
                         .clipShape(Circle())
                         .shadow(color: Color.black.opacity(0.12), radius: 6, x: 0, y: 3)
+                    } else {
+                        Circle()
+                            .fill(Color.white.opacity(0.65))
+                            .frame(width: 96, height: 96)
+                            .overlay(
+                                Image(systemName: "fork.knife")
+                                    .font(.system(size: 24, weight: .medium))
+                                    .foregroundColor(Color("Button_red"))
+                            )
+                    }
                     Spacer(minLength: 8)
                 }
                 .frame(maxWidth: .infinity)
@@ -1346,20 +1105,24 @@ struct MenuView: View {
                 }
                 
                 // Description (NO TRUNCATION - full text visible across natural lines)
-                Text(item.description)
-                    .font(.barlowRegular(size: 13))
-                    .foregroundColor(Color("text_gary"))
-                    .lineLimit(nil)
-                    .lineSpacing(2.5)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !item.description.isEmpty {
+                    Text(item.description)
+                        .font(.barlowRegular(size: 13))
+                        .foregroundColor(Color("text_gary"))
+                        .lineLimit(nil)
+                        .lineSpacing(2.5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 
                 // Dietary Pill & Calorie Row
                 HStack(spacing: 8) {
                     dietaryBadge(isVeg: item.isVeg, isVegan: item.isVegan)
                     
-                    Text(item.calories)
-                        .font(.barlowRegular(size: 12.5))
-                        .foregroundColor(Color("text_gary"))
+                    if !item.calories.isEmpty {
+                        Text(item.calories)
+                            .font(.barlowRegular(size: 12.5))
+                            .foregroundColor(Color("text_gary"))
+                    }
                     
                     Spacer()
                 }
@@ -1386,28 +1149,28 @@ struct MenuView: View {
                             )
                     } else {
                         Button(action: {
-                            if item.category == .pizzas || item.category == .salads {
+                            if item.requiresCustomization {
                                 if let onCustomizeItem = onCustomizeItem {
                                     onCustomizeItem(item)
                                 } else {
                                     selectedItemForCustomization = item
                                 }
                             } else {
-                                let priceVal = Double(item.price.replacingOccurrences(of: "$", with: "")) ?? 3.99
-                                let calVal = Int(item.calories.components(separatedBy: " ").first ?? "")
+                                let priceVal = item.priceValue ?? Double(item.price.replacingOccurrences(of: "$", with: "")) ?? 0.0
+                                let calVal = Int(item.calories.components(separatedBy: CharacterSet.decimalDigits.inverted).joined())
                                 CartManager.shared.addItem(
                                     title: item.title,
                                     price: priceVal,
                                     quantity: 1,
                                     details: item.description,
                                     calories: calVal,
-                                    imageName: item.imageName
+                                    imageName: ""
                                 )
                                 groupManager.addFoodItemToCurrentSession(title: item.title, price: priceVal)
                                 onAddItem?(item)
                             }
                         }) {
-                            Text(item.category == .pizzas || item.category == .salads ? "CUSTOMIZE" : "+ ADD")
+                            Text(item.requiresCustomization ? "CUSTOMIZE" : "+ ADD")
                                 .font(.oswaldMedium(size: 13.5))
                                 .tracking(1.0)
                                 .foregroundColor(.white)

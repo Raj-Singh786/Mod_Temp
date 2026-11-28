@@ -227,6 +227,71 @@ final class HomeViewModel: ObservableObject {
         return items
     }
 
+    /// All menu categories and products mapped dynamically from the fetchMenu API response
+    var menuCategorySections: [MenuCategorySection] {
+        guard let apiCategories = menu?.categories else { return [] }
+        let baseImagePath = menu?.imagepath
+
+        return apiCategories.compactMap { category in
+            let catName = category.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !catName.isEmpty else { return nil }
+            let products = category.products ?? []
+            let lowerCat = catName.lowercased()
+
+            let mappedItems: [MenuItemModel] = products.compactMap { product in
+                if product.availability?.isdisabled == true { return nil }
+                let rawTitle = product.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard !rawTitle.isEmpty else { return nil }
+
+                let desc = (product.shortdescription?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                    ? (product.shortdescription ?? "")
+                    : (product.description ?? "")
+
+                let priceText = product.cost.map { String(format: "$%.2f", $0) } ?? ""
+                let imageURL = Self.resolveProductImageURL(product: product, baseImagePath: baseImagePath)
+                let caloriesText = Self.formatCalories(
+                    base: product.basecalories,
+                    max: product.maxcalories,
+                    separator: product.caloriesseparator
+                )
+                let tagText = product.tags?.first(where: { !($0.name ?? "").isEmpty })?.name
+                    ?? product.menuitemlabels?.first(where: { !($0.name ?? "").isEmpty })?.name
+
+                let labels = (product.menuitemlabels ?? []).compactMap { ($0.code ?? $0.name)?.lowercased() }
+                    + (product.tags ?? []).compactMap { $0.name?.lowercased() }
+                let isVegan = labels.contains { $0.contains("vegan") }
+                let isVeg = isVegan || labels.contains { $0.contains("vegetarian") || $0 == "veg" }
+
+                let requiresCustomization = lowerCat.contains("pizza")
+                    || lowerCat.contains("salad")
+                    || rawTitle.lowercased().contains("pizza")
+                    || rawTitle.lowercased().contains("salad")
+
+                return MenuItemModel(
+                    id: "\(category.id)_\(product.id)",
+                    productId: product.id,
+                    categoryId: category.id,
+                    categoryName: catName,
+                    title: rawTitle.uppercased(),
+                    description: desc,
+                    priceValue: product.cost,
+                    price: priceText,
+                    imageURL: imageURL,
+                    tag: tagText,
+                    isVeg: isVeg,
+                    isVegan: isVegan,
+                    calories: caloriesText,
+                    isSoldOut: false,
+                    requiresCustomization: requiresCustomization,
+                    isFavorite: false
+                )
+            }
+
+            guard !mappedItems.isEmpty else { return nil }
+            return MenuCategorySection(id: category.id, name: catName, items: mappedItems)
+        }
+    }
+
     // MARK: - API Calls
 
     /// Fetches nearby restaurants from API, sorts them nearest-first, and fetches the menu for the nearest restaurant

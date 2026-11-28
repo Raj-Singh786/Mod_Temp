@@ -266,6 +266,9 @@ extension TabBarVC: UITabBarControllerDelegate {
         _ tabBarController: UITabBarController,
         didSelect viewController: UIViewController
     ) {
+        if tabBarController.selectedIndex == 1 {
+            MenuCoordinator.shared.resetToAll()
+        }
         if let hostingView = cartHostingVC?.view {
             view.bringSubviewToFront(hostingView)
         }
