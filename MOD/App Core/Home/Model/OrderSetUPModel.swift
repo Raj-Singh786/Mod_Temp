@@ -7,24 +7,78 @@
 
 import Foundation
 
-// MARK: - Restaurant Operating Hours Response
+// MARK: - Restaurant Calendar Response
 
-struct RestaurantOperatingHoursResponse: Decodable {
+typealias RestaurantOperatingHoursResponse = RestaurantCalendarResponse
+typealias RestaurantOperatingHoursRange = RestaurantCalendarRange
+
+struct RestaurantCalendarResponse: Codable, Equatable {
     let calendar: [RestaurantCalendar]
+
+    enum CodingKeys: String, CodingKey {
+        case calendar = "calendar"
+    }
+
+    init(calendar: [RestaurantCalendar] = []) {
+        self.calendar = calendar
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.calendar = try container.decodeIfPresent([RestaurantCalendar].self, forKey: .calendar) ?? []
+    }
 }
 
 // MARK: - Restaurant Calendar
 
-struct RestaurantCalendar: Decodable {
+struct RestaurantCalendar: Codable, Equatable {
     let label: String
     let type: String
-    let ranges: [RestaurantOperatingHoursRange]
+    let ranges: [RestaurantCalendarRange]
+
+    enum CodingKeys: String, CodingKey {
+        case label = "label"
+        case type = "type"
+        case ranges = "ranges"
+    }
+
+    init(label: String = "", type: String = "", ranges: [RestaurantCalendarRange] = []) {
+        self.label = label
+        self.type = type
+        self.ranges = ranges
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.label = try container.decodeIfPresent(String.self, forKey: .label) ?? ""
+        self.type = try container.decodeIfPresent(String.self, forKey: .type) ?? ""
+        self.ranges = try container.decodeIfPresent([RestaurantCalendarRange].self, forKey: .ranges) ?? []
+    }
 }
 
-// MARK: - Operating Hours Range
+// MARK: - Restaurant Calendar Range
 
-struct RestaurantOperatingHoursRange: Decodable {
+struct RestaurantCalendarRange: Codable, Equatable {
     let start: String
     let end: String
     let weekday: String
+
+    enum CodingKeys: String, CodingKey {
+        case start = "start"
+        case end = "end"
+        case weekday = "weekday"
+    }
+
+    init(start: String = "", end: String = "", weekday: String = "") {
+        self.start = start
+        self.end = end
+        self.weekday = weekday
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.start = try container.decodeIfPresent(String.self, forKey: .start) ?? ""
+        self.end = try container.decodeIfPresent(String.self, forKey: .end) ?? ""
+        self.weekday = try container.decodeIfPresent(String.self, forKey: .weekday) ?? ""
+    }
 }

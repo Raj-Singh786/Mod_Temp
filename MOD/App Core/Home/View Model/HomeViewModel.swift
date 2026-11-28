@@ -292,6 +292,31 @@ final class HomeViewModel: ObservableObject {
         }
     }
 
+    /// Resolves a product ID, image URL, and formatted price from the loaded menu by title
+    func menuProductMatch(forTitle title: String) -> (id: Int64, imageURL: URL?, price: String?)? {
+        let target = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !target.isEmpty else { return nil }
+        let sections = menuCategorySections
+
+        if let exact = sections.flatMap(\.items).first(where: { $0.title.lowercased() == target }) {
+            return (exact.productId, exact.imageURL, exact.price.isEmpty ? nil : exact.price)
+        }
+        if let partial = sections.flatMap(\.items).first(where: {
+            let itemTitle = $0.title.lowercased()
+            return itemTitle.contains(target) || target.contains(itemTitle)
+        }) {
+            return (partial.productId, partial.imageURL, partial.price.isEmpty ? nil : partial.price)
+        }
+        if target.contains("build your pizza"),
+           let byo = sections.flatMap(\.items).first(where: {
+               let lower = $0.title.lowercased()
+               return lower.contains("create your own") || lower.contains("build your own") || lower.contains("mod")
+           }) {
+            return (byo.productId, byo.imageURL, byo.price.isEmpty ? nil : byo.price)
+        }
+        return nil
+    }
+
     // MARK: - API Calls
 
     /// Fetches nearby restaurants from API, sorts them nearest-first, and fetches the menu for the nearest restaurant
@@ -763,14 +788,40 @@ final class HomeViewModel: ObservableObject {
             // Format full address
             let address = restaurant.fullAddress.isEmpty ? (restaurant.streetaddress ?? "") : restaurant.fullAddress
 
-            // Format hours
-            let openTime = "9:00 AM"
-            let closeTime = "10:00 PM"
-            let hours = AppTimeManager.shared.storeHoursLiveString(
-                storeName: name,
-                openTime: openTime,
-                closeTime: closeTime
+            // Format hours using restaurant timezone & embedded calendars when present
+            let storeTZ = AppTimeManager.shared.resolveTimeZone(
+                identifier: restaurant.timezone,
+                storeName: name
             )
+            let hours: String = {
+                if let rawCalendars = restaurant.calendars, !rawCalendars.isEmpty {
+                    let mappedCalendars = rawCalendars.map { cal in
+                        RestaurantCalendar(
+                            label: cal.label ?? "",
+                            type: cal.type ?? "",
+                            ranges: (cal.ranges ?? []).map {
+                                RestaurantCalendarRange(
+                                    start: $0.start ?? "",
+                                    end: $0.end ?? "",
+                                    weekday: $0.weekday ?? ""
+                                )
+                            }
+                        )
+                    }
+                    let preferredType: RestaurantCalendarType = selectedOrderType == 1 ? .delivery : .business
+                    let processed = RestaurantOperatingHoursProcessor.process(
+                        calendars: mappedCalendars,
+                        preferredType: preferredType,
+                        fallbackTypes: [.business],
+                        for: Date(),
+                        in: storeTZ
+                    )
+                    let liveTime = AppTimeManager.shared.currentFormattedTime(for: storeTZ)
+                    return "\(processed.formattedHoursText) store time · now \(liveTime)"
+                }
+                let liveTime = AppTimeManager.shared.currentFormattedTime(for: storeTZ)
+                return "Store time · now \(liveTime)"
+            }()
 
             let isAvailable = restaurant.isavailable ?? true
             let isOpen = restaurant.iscurrentlyopen ?? true
@@ -793,6 +844,7 @@ final class HomeViewModel: ObservableObject {
                 name: name,
                 cityState: cityState,
                 zipCode: zipCode,
+                timeZoneIdentifier: restaurant.timezone,
                 distance: distanceString,
                 isNearest: index == 0, // Most nearest is at index 0
                 address: address,

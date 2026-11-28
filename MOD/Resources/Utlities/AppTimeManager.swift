@@ -139,9 +139,78 @@ final class AppTimeManager: ObservableObject {
         return "\(timeStr) \(abbrev)"
     }
     
+    /// Resolves a restaurant's TimeZone from an API IANA identifier first, falling back to store name matching
+    func resolveTimeZone(identifier: String?, storeName: String) -> TimeZone {
+        if let rawId = identifier?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawId.isEmpty,
+           let tz = TimeZone(identifier: rawId) {
+            return tz
+        }
+        return timeZone(forStore: storeName)
+    }
+
+    /// Formats a Date into `yyyyMMdd` using the specified restaurant timezone (never hardcoded)
+    func apiDateString(for date: Date = Date(), in timeZone: TimeZone) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyyMMdd"
+        return formatter.string(from: date)
+    }
+
+    /// Generates `yyyyMMdd` for today or a future/past day offset in the specified restaurant timezone
+    func apiDateString(daysFromToday offset: Int, from referenceDate: Date = Date(), in timeZone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let targetDate = calendar.date(byAdding: .day, value: offset, to: referenceDate) ?? referenceDate
+        return apiDateString(for: targetDate, in: timeZone)
+    }
+
+    /// Parses an OLO calendar timestamp (`yyyyMMdd HH:mm`) in the restaurant's timezone
+    func parseCalendarDateTime(_ value: String, in timeZone: TimeZone) -> Date? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = timeZone
+        formatter.isLenient = false
+        formatter.dateFormat = "yyyyMMdd HH:mm"
+        return formatter.date(from: trimmed)
+    }
+
+    /// Maps schedule day titles ("Today", "Tomorrow", "EEE M/d") back to a Date in the restaurant's timezone
+    func dateForScheduleDayTitle(_ dayTitle: String, referenceDate: Date = Date(), in timeZone: TimeZone, searchWindowDays: Int = 14) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+
+        let normalized = dayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if normalized.caseInsensitiveCompare("Today") == .orderedSame {
+            return referenceDate
+        }
+        if normalized.caseInsensitiveCompare("Tomorrow") == .orderedSame {
+            return calendar.date(byAdding: .day, value: 1, to: referenceDate) ?? referenceDate
+        }
+
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = timeZone
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.dateFormat = "EEE M/d"
+
+        for offset in 0..<searchWindowDays {
+            guard let candidate = calendar.date(byAdding: .day, value: offset, to: referenceDate) else { continue }
+            if formatter.string(from: candidate) == normalized {
+                return candidate
+            }
+        }
+        return referenceDate
+    }
+
     /// Formatted store hours string with live time in the store's timezone
-    func storeHoursLiveString(storeName: String, openTime: String, closeTime: String) -> String {
-        let tz = timeZone(forStore: storeName)
+    func storeHoursLiveString(storeName: String, openTime: String, closeTime: String, timeZoneIdentifier: String? = nil) -> String {
+        let tz = resolveTimeZone(identifier: timeZoneIdentifier, storeName: storeName)
         let liveTime = currentFormattedTime(for: tz)
         return "\(openTime) - \(closeTime) store time · now \(liveTime)"
     }

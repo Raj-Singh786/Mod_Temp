@@ -16,6 +16,7 @@ struct OrderStoreItem: Identifiable, Equatable {
     let name: String
     let cityState: String
     let zipCode: String
+    let timeZoneIdentifier: String?
     let distance: String
     let isNearest: Bool
     let address: String
@@ -106,6 +107,7 @@ struct OrderSetupView: View {
     // MARK: - State
     
     @ObservedObject private var homeViewModel = HomeViewModel.shared
+    @StateObject private var operatingHoursVM = RestaurantOperatingHoursViewModel()
     @State private var selectedOrderType: Int = 0 // 0: Pickup, 1: Delivery
     @State private var searchZipCode: String = ""
     @State private var selectedStoreId: String = ""
@@ -133,11 +135,106 @@ struct OrderSetupView: View {
         return "No saved address yet."
     }
     
+    // MARK: - Active Store TimeZone & Operating Hours
+    
+    private var activeStore: OrderStoreItem? {
+        stores.first(where: { $0.id == selectedStoreId })
+    }
+    
+    private var activeStoreTimeZone: TimeZone {
+        let storeName = activeStore?.name ?? currentStoreName
+        return AppTimeManager.shared.resolveTimeZone(
+            identifier: activeStore?.timeZoneIdentifier,
+            storeName: storeName
+        )
+    }
+    
+    private var effectiveScheduleDayTitle: String {
+        selectedWhenOption == 0 ? "Today" : selectedDay
+    }
+    
+    private var selectedScheduleDate: Date {
+        AppTimeManager.shared.dateForScheduleDayTitle(effectiveScheduleDayTitle, in: activeStoreTimeZone)
+    }
+    
+    private var selectedScheduleDateString: String {
+        AppTimeManager.shared.apiDateString(for: selectedScheduleDate, in: activeStoreTimeZone)
+    }
+    
+    private var operatingHoursFetchKey: String {
+        "\(selectedStoreId)_\(selectedScheduleDateString)"
+    }
+    
+    private var allStoresFetchKey: String {
+        stores.map(\.id).joined(separator: ",")
+    }
+    
+    private var hasLoadedHoursForSelectedDay: Bool {
+        guard let selectedIntId = Int64(selectedStoreId) else { return false }
+        if operatingHoursVM.loadedRestaurantId == selectedIntId,
+           operatingHoursVM.loadedFromDate == selectedScheduleDateString {
+            return true
+        }
+        if let activeStore,
+           operatingHoursVM.processedHours(
+               for: activeStore,
+               orderType: selectedOrderType,
+               on: selectedScheduleDate
+           ) != nil {
+            return true
+        }
+        return false
+    }
+    
+    private var hasLoadedHoursForToday: Bool {
+        guard let selectedIntId = Int64(selectedStoreId) else { return false }
+        if operatingHoursVM.loadedRestaurantId == selectedIntId,
+           operatingHoursVM.loadedFromDate == AppTimeManager.shared.apiDateString(for: Date(), in: activeStoreTimeZone) {
+            return true
+        }
+        if let activeStore,
+           operatingHoursVM.processedHours(for: activeStore, orderType: selectedOrderType, on: Date()) != nil {
+            return true
+        }
+        return false
+    }
+    
+    private var activeOperatingHours: ProcessedOperatingHours {
+        if let activeStore,
+           let cachedForDay = operatingHoursVM.processedHours(
+               for: activeStore,
+               orderType: selectedOrderType,
+               on: selectedScheduleDate
+           ) {
+            return cachedForDay
+        }
+        return operatingHoursVM.processedHoursForOrderType(
+            selectedOrderType,
+            on: selectedScheduleDate,
+            in: activeStoreTimeZone
+        )
+    }
+    
+    private var todayOperatingHours: ProcessedOperatingHours {
+        if let activeStore,
+           let cachedToday = operatingHoursVM.processedHours(
+               for: activeStore,
+               orderType: selectedOrderType,
+               on: Date()
+           ) {
+            return cachedToday
+        }
+        return operatingHoursVM.processedHoursForOrderType(
+            selectedOrderType,
+            on: Date(),
+            in: activeStoreTimeZone
+        )
+    }
+    
     // MARK: - Estimated Delivery Arrival Time
     
     private var arrivalEstimateString: String {
-        let activeStoreName = stores.first(where: { $0.id == selectedStoreId })?.name ?? currentStoreName
-        let storeTZ = AppTimeManager.shared.timeZone(forStore: activeStoreName)
+        let storeTZ = activeStoreTimeZone
         let arrivalDate = Date().addingTimeInterval(45 * 60)
         let formatter = DateFormatter()
         formatter.timeZone = storeTZ
@@ -151,8 +248,7 @@ struct OrderSetupView: View {
     // MARK: - Dynamic Days List (Store TimeZone)
     
     private var availableDays: [String] {
-        let activeStoreName = stores.first(where: { $0.id == selectedStoreId })?.name ?? currentStoreName
-        let storeTZ = AppTimeManager.shared.timeZone(forStore: activeStoreName)
+        let storeTZ = activeStoreTimeZone
         var calendar = Foundation.Calendar(identifier: .gregorian)
         calendar.timeZone = storeTZ
         let now = Date()
@@ -172,6 +268,16 @@ struct OrderSetupView: View {
             }
         }
         return days
+    }
+    
+    private var effectivePickupTimes: [String] {
+        if hasLoadedHoursForSelectedDay {
+            let apiSlots = activeOperatingHours.timeSlotStrings(intervalMinutes: 15)
+            if !apiSlots.isEmpty {
+                return apiSlots
+            }
+        }
+        return availablePickupTimes
     }
     
     // MARK: - Pickup Times (15-min intervals)
@@ -370,6 +476,31 @@ struct OrderSetupView: View {
                     latitude: loc.coordinate.latitude,
                     longitude: loc.coordinate.longitude
                 )
+            }
+        }
+        .task(id: allStoresFetchKey) {
+            guard !stores.isEmpty else { return }
+            await operatingHoursVM.fetchAllOperatingHours(for: stores, date: Date())
+            if let restaurantId = Int64(selectedStoreId), restaurantId > 0 {
+                await operatingHoursVM.fetchOperatingHours(
+                    for: restaurantId,
+                    date: selectedScheduleDate,
+                    timeZone: activeStoreTimeZone
+                )
+            }
+        }
+        .task(id: operatingHoursFetchKey) {
+            guard let restaurantId = Int64(selectedStoreId), restaurantId > 0 else { return }
+            await operatingHoursVM.fetchOperatingHours(
+                for: restaurantId,
+                date: selectedScheduleDate,
+                timeZone: activeStoreTimeZone
+            )
+            if hasLoadedHoursForSelectedDay {
+                let slots = activeOperatingHours.timeSlotStrings(intervalMinutes: 15)
+                if !slots.isEmpty, !slots.contains(selectedPickupTime) {
+                    selectedPickupTime = slots[0]
+                }
             }
         }
         .onChange(of: dynamicStores) { _ in
@@ -774,15 +905,43 @@ struct OrderSetupView: View {
                         .font(.barlowRegular(size: 12))
                         .foregroundColor(Color("text_gary"))
                     
-                    // Hours Row
+                    // Hours Row (Real operating hours from calendars API for each restaurant)
+                    let storeIdInt = Int64(store.id)
+                    let isStoreHoursLoading = storeIdInt.map { operatingHoursVM.loadingRestaurantIds.contains($0) } ?? false
+                    let storeTZ = AppTimeManager.shared.resolveTimeZone(
+                        identifier: store.timeZoneIdentifier,
+                        storeName: store.name
+                    )
+                    let liveStoreTime = AppTimeManager.shared.currentFormattedTime(for: storeTZ)
+                    
                     HStack(spacing: 5) {
                         Image(systemName: "clock")
                             .font(.system(size: 11))
                             .foregroundColor(Color("text_gary"))
-                        Text(store.hours)
-                            .font(.barlowRegular(size: 11.5))
-                            .foregroundColor(Color("text_gary"))
-                            .lineLimit(1)
+                        
+                        if let processed = operatingHoursVM.processedHours(
+                            for: store,
+                            orderType: selectedOrderType,
+                            on: Date()
+                        ) {
+                            Text("\(processed.formattedHoursText) store time · now \(liveStoreTime)")
+                                .font(.barlowRegular(size: 11.5))
+                                .foregroundColor(processed.isClosed ? Color("Button_red") : Color("text_gary"))
+                                .lineLimit(1)
+                        } else if isStoreHoursLoading {
+                            HStack(spacing: 4) {
+                                ProgressView()
+                                    .scaleEffect(0.65)
+                                Text("Loading hours...")
+                                    .font(.barlowRegular(size: 11.5))
+                                    .foregroundColor(Color("text_gary"))
+                            }
+                        } else {
+                            Text(store.hours)
+                                .font(.barlowRegular(size: 11.5))
+                                .foregroundColor(Color("text_gary"))
+                                .lineLimit(1)
+                        }
                     }
                     
                     // Badges Row
@@ -1174,25 +1333,32 @@ struct OrderSetupView: View {
                     .padding(.top, 2)
                     
                     VStack(alignment: .leading, spacing: 4) {
+                        let isASAPOpen = hasLoadedHoursForToday && todayOperatingHours.isOpen(at: Date())
                         HStack(spacing: 8) {
                             Text("ASAP")
                                 .font(.barlowBold(size: 15.5))
                                 .foregroundColor(Color("app_black"))
                             
-                            Text("Unavailable")
+                            Text(isASAPOpen ? "Open" : "Unavailable")
                                 .font(.barlowSemiBold(size: 11.5))
-                                .foregroundColor(Color(red: 0x9E / 255.0, green: 0x66 / 255.0, blue: 0x22 / 255.0))
+                                .foregroundColor(isASAPOpen ? Color("kale_green") : Color(red: 0x9E / 255.0, green: 0x66 / 255.0, blue: 0x22 / 255.0))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(
                                     Capsule()
-                                        .fill(Color(red: 0xFE / 255.0, green: 0xF3 / 255.0, blue: 0xDB / 255.0))
+                                        .fill(isASAPOpen ? Color("kale_green").opacity(0.12) : Color(red: 0xFE / 255.0, green: 0xF3 / 255.0, blue: 0xDB / 255.0))
                                 )
                         }
                         
-                        Text("Outside ASAP ordering hours.")
-                            .font(.barlowRegular(size: 12.5))
-                            .foregroundColor(Color("text_gary"))
+                        Text(
+                            isASAPOpen
+                                ? "Ready in ~15 min · \(todayOperatingHours.formattedHoursText)"
+                                : (hasLoadedHoursForToday && todayOperatingHours.isClosed
+                                    ? "Closed today."
+                                    : "Outside ASAP ordering hours.")
+                        )
+                        .font(.barlowRegular(size: 12.5))
+                        .foregroundColor(Color("text_gary"))
                     }
                     
                     Spacer()
@@ -1304,7 +1470,7 @@ struct OrderSetupView: View {
                         .foregroundColor(Color("app_black"))
                     
                     Menu {
-                        ForEach(availablePickupTimes, id: \.self) { time in
+                        ForEach(effectivePickupTimes, id: \.self) { time in
                             Button(action: {
                                 selectedPickupTime = time
                             }) {
@@ -1337,17 +1503,82 @@ struct OrderSetupView: View {
                     .buttonStyle(PlainButtonStyle())
                 }
                 
-                // Store Timezone Note
-                let activeStoreName = stores.first(where: { $0.id == selectedStoreId })?.name ?? currentStoreName
-                let storeTZ = AppTimeManager.shared.timeZone(forStore: activeStoreName)
-                Text("Times shown in store time (\(storeTZ.identifier)). Only times this store can fulfil are listed — they follow its hours, prep time and ordering cutoff.")
-                    .font(.barlowRegular(size: 12.5))
-                    .foregroundColor(Color("text_gary"))
-                    .lineSpacing(3)
-                    .padding(.top, 4)
             }
+            
+            // Store Time & Operating Hours Section (always visible in WHEN section)
+            storeTimeSection(storeTZ: activeStoreTimeZone)
         }
         .id("when_section")
+    }
+    
+    private func storeTimeSection(storeTZ: TimeZone) -> some View {
+        let liveStoreTime = AppTimeManager.shared.currentFormattedTime(for: storeTZ)
+        
+        return VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Image(systemName: "clock")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundColor(Color("Button_red"))
+                    
+                    Text("STORE TIME")
+                        .font(.oswaldMedium(size: 13))
+                        .tracking(0.6)
+                        .foregroundColor(Color("app_black"))
+                    
+                    Spacer()
+                    
+                    Text(liveStoreTime)
+                        .font(.barlowBold(size: 12.5))
+                        .foregroundColor(Color("app_black"))
+                }
+                
+                let isSelectedStoreLoading = operatingHoursVM.isLoading
+                    || (Int64(selectedStoreId).map { operatingHoursVM.loadingRestaurantIds.contains($0) } ?? false)
+                if isSelectedStoreLoading && !hasLoadedHoursForSelectedDay {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .scaleEffect(0.85)
+                        Text("Loading operating hours...")
+                            .font(.barlowRegular(size: 12.5))
+                            .foregroundColor(Color("text_gary"))
+                    }
+                } else if hasLoadedHoursForSelectedDay {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("\(activeOperatingHours.calendarLabel) (\(effectiveScheduleDayTitle)):")
+                            .font(.barlowSemiBold(size: 12.5))
+                            .foregroundColor(Color("app_black"))
+                        
+                        Text(activeOperatingHours.formattedHoursText)
+                            .font(.barlowBold(size: 12.5))
+                            .foregroundColor(activeOperatingHours.isClosed ? Color("Button_red") : Color("kale_green"))
+                    }
+                } else if let errorMsg = operatingHoursVM.errorMessage, !errorMsg.isEmpty {
+                    Text(errorMsg)
+                        .font(.barlowRegular(size: 12.5))
+                        .foregroundColor(Color("Button_red"))
+                } else {
+                    Text("Select a store to view operating hours.")
+                        .font(.barlowRegular(size: 12.5))
+                        .foregroundColor(Color("text_gary"))
+                }
+            }
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(red: 0xFD / 255.0, green: 0xFA / 255.0, blue: 0xF7 / 255.0))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color(red: 0xEA / 255.0, green: 0xE6 / 255.0, blue: 0xDE / 255.0), lineWidth: 1)
+            )
+            
+            Text("Times shown in store time (\(storeTZ.identifier)). Only times this store can fulfil are listed — they follow its hours, prep time and ordering cutoff.")
+                .font(.barlowRegular(size: 12.5))
+                .foregroundColor(Color("text_gary"))
+                .lineSpacing(3)
+                .padding(.top, 2)
+        }
     }
     
     // MARK: - Bottom Action Bar

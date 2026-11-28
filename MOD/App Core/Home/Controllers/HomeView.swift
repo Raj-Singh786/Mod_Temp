@@ -205,11 +205,15 @@ struct HomeView: View {
             MenuView(showDismissButton: true)
         }
         .fullScreenCover(isPresented: $showBuildYourPizzaHero) {
+            let byoMatch = viewModel.menuProductMatch(forTitle: "BUILD YOUR PIZZA")
             MenuCustomizationView(
+                productId: byoMatch?.id,
                 pizzaTitle: "BUILD YOUR PIZZA",
                 pizzaCategory: "PIZZAS",
                 pizzaDescription: "Build your own with 40+ toppings and 8 finishing sauces — all for one price. Supports independent half-and-half recipes.",
                 pizzaImageName: "PizzaOn",
+                productImageURL: byoMatch?.imageURL,
+                itemPrice: byoMatch?.price,
                 showRecipeStyle: true, // ONLY show recipe style when clicked on Build Your Pizza in HeroCardView!
                 onBack: {
                     showBuildYourPizzaHero = false
@@ -218,10 +222,12 @@ struct HomeView: View {
         }
         .fullScreenCover(item: $selectedHomeItemForCustomization) { item in
             MenuCustomizationView(
+                productId: item.id,
                 pizzaTitle: item.title,
                 pizzaCategory: item.categoryName.isEmpty ? (item.title.uppercased().contains("SALAD") ? "SALADS" : "PIZZAS") : item.categoryName.uppercased(),
                 pizzaDescription: item.description,
                 pizzaImageName: "",
+                productImageURL: item.imageURL,
                 itemPrice: item.price,
                 showRecipeStyle: false, // Don't show recipe style for particular pizza!
                 onBack: {

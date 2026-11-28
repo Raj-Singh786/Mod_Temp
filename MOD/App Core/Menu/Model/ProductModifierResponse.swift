@@ -130,10 +130,59 @@ struct ModifierOption: Codable {
 }
 
 // MARK: - Nested Modifier
-// The sample response contains empty objects in "modifiers".
-// Unknown fields are ignored by Codable until its structure is provided.
 
 struct ModifierChild: Codable {
+    let id: Int64?
+    let chainModifierID: Int64?
+    let description: String?
+    let mandatory: Bool?
+    let options: [ModifierOption]?
+    let parentChoiceID: Int64?
+    let minSelects: String?
+    let maxSelects: String?
+    let supportsChoiceQuantities: Bool?
+    let availability: ModifierAvailability?
+    let explanationText: String?
+    let hideChoiceCost: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case chainModifierID = "chainmodifierid"
+        case description
+        case mandatory
+        case options
+        case parentChoiceID = "parentchoiceid"
+        case minSelects = "minselects"
+        case maxSelects = "maxselects"
+        case supportsChoiceQuantities = "supportschoicequantities"
+        case availability
+        case explanationText = "explanationtext"
+        case hideChoiceCost = "hidechoicecost"
+    }
+
+    func asOptionGroup() -> ModifierOptionGroup? {
+        guard let options, !options.isEmpty else { return nil }
+        return ModifierOptionGroup(
+            id: id,
+            chainModifierID: chainModifierID,
+            description: description,
+            mandatory: mandatory,
+            options: options,
+            parentChoiceID: parentChoiceID,
+            minSelects: minSelects,
+            maxSelects: maxSelects,
+            minAggregateQuantity: nil,
+            maxAggregateQuantity: nil,
+            minChoiceQuantity: nil,
+            maxChoiceQuantity: nil,
+            supportsChoiceQuantities: supportsChoiceQuantities,
+            choiceQuantityIncrement: nil,
+            availability: availability,
+            metadata: nil,
+            explanationText: explanationText,
+            hideChoiceCost: hideChoiceCost
+        )
+    }
 }
 
 // MARK: - Modifier Field

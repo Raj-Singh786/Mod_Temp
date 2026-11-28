@@ -383,10 +383,12 @@ struct MenuView: View {
         }
         .fullScreenCover(item: $selectedItemForCustomization) { item in
             MenuCustomizationView(
+                productId: item.productId,
                 pizzaTitle: item.title,
                 pizzaCategory: item.categoryName.isEmpty ? (item.title.uppercased().contains("SALAD") ? "SALADS" : "PIZZAS") : item.categoryName.uppercased(),
                 pizzaDescription: item.description,
                 pizzaImageName: "",
+                productImageURL: item.imageURL,
                 itemPrice: item.price,
                 showRecipeStyle: false, // Recipe style is strictly hidden for particular pizzas in Menu
                 onBack: {

@@ -51,31 +51,6 @@ enum ToppingAmount: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-// MARK: - Sauce Option Model
-
-struct SauceOption: Identifiable, Hashable {
-    let id: String
-    let name: String
-    let baseCalories: Int
-    let dotColor: Color
-    var imageName: String? = nil
-    var isNoSauce: Bool = false
-    
-    var assetImageName: String? {
-        if let custom = imageName, !custom.isEmpty { return custom }
-        let lower = name.lowercased()
-        if lower.contains("spicy tomato") { return "red" }
-        if lower.contains("tomato") { return "tomato" }
-        if lower.contains("alfredo") { return "Cream" }
-        if lower.contains("bbq") { return "BBQ" }
-        if lower.contains("buffalo") { return "red" }
-        if lower.contains("pesto") { return "pesto" }
-        if lower.contains("garlic") { return "gc" }
-        if lower.contains("olive oil") { return "oil" }
-        return nil
-    }
-}
-
 // MARK: - Topping Category Enum
 
 enum ToppingCategory: String, CaseIterable, Identifiable {
@@ -215,88 +190,18 @@ enum PizzaSize: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - Pizza Crust Enum
-
-enum PizzaCrust: String, CaseIterable, Identifiable {
-    case thin = "Thin"
-    case glutenFree = "Gluten-Free"
-    case cauliflower = "Cauliflower"
-    
-    var id: String { rawValue }
-    
-    var extraPrice: Double {
-        switch self {
-        case .thin: return 0.0
-        case .glutenFree: return 3.00
-        case .cauliflower: return 3.00
-        }
-    }
-    
-    var extraCalories: Int {
-        switch self {
-        case .thin: return 0
-        case .glutenFree: return 80
-        case .cauliflower: return 60
-        }
-    }
-    
-    var label: String {
-        switch self {
-        case .thin: return "Thin · 0 cal"
-        case .glutenFree: return "Gluten-Free (+$3.00 · +80 cal)"
-        case .cauliflower: return "Cauliflower (+$3.00 · +60 cal)"
-        }
-    }
-}
-
-// MARK: - Salad Size Enum
-
-enum SaladSize: String, CaseIterable, Identifiable {
-    case mini = "MINI"
-    case mod = "MOD"
-    case mega = "MEGA"
-    
-    var id: String { rawValue }
-    
-    var subtitle: String {
-        switch self {
-        case .mini: return "Side"
-        case .mod: return "Entrée"
-        case .mega: return "Family size"
-        }
-    }
-    
-    var priceModifier: Double {
-        switch self {
-        case .mini: return -3.00
-        case .mod: return 0.00
-        case .mega: return 6.00
-        }
-    }
-    
-    var priceText: String {
-        switch self {
-        case .mini: return "-$3.00"
-        case .mod: return "Base price"
-        case .mega: return "+$6.00"
-        }
-    }
-    
-    var badgeTitle: String {
-        "\(rawValue) size"
-    }
-}
-
 // MARK: - MenuCustomizationView
 
 struct MenuCustomizationView: View {
     
     // MARK: - Customization Target Info
     
+    var productId: Int64? = nil
     var pizzaTitle: String = "BUILD YOUR PIZZA"
     var pizzaCategory: String = "PIZZAS"
     var pizzaDescription: String = "Build your own with 40+ toppings and 8 finishing sauces — all for one price. Supports independent half-and-half recipes."
     var pizzaImageName: String = "PizzaOn"
+    var productImageURL: URL? = nil
     var itemPrice: String? = nil
     var showRecipeStyle: Bool = false
     
@@ -308,77 +213,28 @@ struct MenuCustomizationView: View {
     var onCartTap: (() -> Void)? = nil
     
     @Environment(\.dismiss) private var dismiss
+    @StateObject private var menuViewModel = MenuViewModel()
+    @ObservedObject private var homeViewModel = HomeViewModel.shared
     
     // MARK: - Configuration State
     
-    @State private var selectedSize: PizzaSize = .mod
-    @State private var selectedCrust: PizzaCrust = .thin
     @State private var recipeStyle: RecipeStyle = .whole
     @State private var quantity: Int = 1
     @State private var showAddedToast: Bool = false
     @State private var isCustomBuildActive: Bool = false
+    @State private var selectedModifierOptionsByGroup: [Int64: [Int64]] = [:]
+    @State private var apiOptionAmounts: [Int64: ToppingAmount] = [:]
+    @State private var initializedModifierKey: String = ""
     
-    // MARK: - Sauce State (Single Selection with Grid)
-    
-    @State private var selectedSauceId: String
-    @State private var saucePortion: ToppingPortion = .whole
-    @State private var sauceAmount: ToppingAmount = .regular
-    
-    let sauceOptions: [SauceOption] = [
-        SauceOption(id: "s_tomato", name: "Tomato", baseCalories: 30, dotColor: Color(red: 0xD8 / 255.0, green: 0x32 / 255.0, blue: 0x2A / 255.0)),
-        SauceOption(id: "s_spicy_tomato", name: "Spicy tomato", baseCalories: 35, dotColor: Color(red: 0x9B / 255.0, green: 0x23 / 255.0, blue: 0x1A / 255.0)),
-        SauceOption(id: "s_creamy_alfredo", name: "Creamy alfredo", baseCalories: 80, dotColor: Color(red: 0xF3 / 255.0, green: 0xEA / 255.0, blue: 0xD0 / 255.0)),
-        SauceOption(id: "s_bbq", name: "BBQ", baseCalories: 40, dotColor: Color(red: 0x73 / 255.0, green: 0x2C / 255.0, blue: 0x1A / 255.0)),
-        SauceOption(id: "s_buffalo", name: "Frank’s Buffalo", baseCalories: 25, dotColor: Color(red: 0xEB / 255.0, green: 0x5E / 255.0, blue: 0x1E / 255.0)),
-        SauceOption(id: "s_pesto", name: "Pesto", baseCalories: 60, dotColor: Color(red: 0x5A / 255.0, green: 0x8C / 255.0, blue: 0x32 / 255.0)),
-        SauceOption(id: "s_garlic_rub", name: "Garlic rub", baseCalories: 45, dotColor: Color(red: 0xF0 / 255.0, green: 0xDC / 255.0, blue: 0x96 / 255.0)),
-        SauceOption(id: "s_olive_oil", name: "Olive oil", baseCalories: 50, dotColor: Color(red: 0xD6 / 255.0, green: 0xB9 / 255.0, blue: 0x46 / 255.0)),
-        SauceOption(id: "s_no_sauce", name: "No sauce", baseCalories: 0, dotColor: Color.clear, isNoSauce: true)
-    ]
-    
-    // MARK: - Toppings State (Cheeses, Meats, Veggies, Finishes)
-    
-    @State private var toppings: [CustomizableTopping]
-    
-    // MARK: - Salad Configuration & Options
-    
-    @State private var selectedSaladSize: SaladSize = .mega
-    @State private var selectedGreen: String = "Romaine"
-    @State private var selectedDressing: String = "Balsamic vinaigrette"
-    @State private var selectedSaladToppings: Set<String> = ["Oregano", "Grilled chicken"]
-    
-    let saladGreensOptions: [String] = [
-        "Romaine",
-        "Mixed greens",
-        "Arugula"
-    ]
-    
-    let saladDressingOptions: [String] = [
-        "Caesar",
-        "Balsamic vinaigrette",
-        "Champagne vinaigrette",
-        "Olive oil & red wine vinegar",
-        "Ranch",
-        "No dressing"
-    ]
-    
-    let saladToppingRows: [[String]] = [
-        ["Tomatoes", "Cucumbers", "Red onion"],
-        ["Black olives", "Green peppers"],
-        ["Roasted red peppers", "Chickpeas"],
-        ["Croutons", "Pepperoncini", "Oregano"],
-        ["Mozzarella", "Asiago", "Feta"],
-        ["Parmesan", "Salami", "Grilled chicken"],
-        ["Bacon"]
-    ]
-    
-    // MARK: - Initializer Supporting Custom Build or Particular Pizza Customization
+    // MARK: - Initializer Supporting API Product Customization
     
     init(
-        pizzaTitle: String = "BUILD YOUR PIZZA",
-        pizzaCategory: String = "PIZZAS",
-        pizzaDescription: String = "Build your own with 40+ toppings and 8 finishing sauces — all for one price. Supports independent half-and-half recipes.",
-        pizzaImageName: String = "PizzaOn",
+        productId: Int64? = nil,
+        pizzaTitle: String = "",
+        pizzaCategory: String = "",
+        pizzaDescription: String = "",
+        pizzaImageName: String = "",
+        productImageURL: URL? = nil,
         itemPrice: String? = nil,
         showRecipeStyle: Bool = false,
         onBack: (() -> Void)? = nil,
@@ -386,10 +242,12 @@ struct MenuCustomizationView: View {
         onStarTap: (() -> Void)? = nil,
         onCartTap: (() -> Void)? = nil
     ) {
+        self.productId = productId
         self.pizzaTitle = pizzaTitle
         self.pizzaCategory = pizzaCategory
         self.pizzaDescription = pizzaDescription
         self.pizzaImageName = pizzaImageName
+        self.productImageURL = productImageURL
         self.itemPrice = itemPrice
         self.showRecipeStyle = showRecipeStyle
         self.onBack = onBack
@@ -398,278 +256,437 @@ struct MenuCustomizationView: View {
         self.onCartTap = onCartTap
         
         _recipeStyle = State(initialValue: .whole)
-        
-        let (sauceId, initialToppings) = Self.recipeForPizza(title: pizzaTitle, description: pizzaDescription)
-        _selectedSauceId = State(initialValue: sauceId)
-        _toppings = State(initialValue: initialToppings)
-        
-        _selectedSaladSize = State(initialValue: .mega)
-        _selectedGreen = State(initialValue: "Romaine")
-        _selectedDressing = State(initialValue: "Balsamic vinaigrette")
-        _selectedSaladToppings = State(initialValue: ["Oregano", "Grilled chicken"])
     }
     
-    // MARK: - Static Default Toppings & Recipe Matching
-    
-    static let defaultToppingsList: [CustomizableTopping] = [
-        // CHEESES
-        CustomizableTopping(id: "c1", name: "Mozzarella", category: .cheese, baseCalories: 180, dotColor: Color(red: 0xF7 / 255.0, green: 0xDF / 255.0, blue: 0xA5 / 255.0), isSelected: true, portion: .whole, amount: .regular),
-        CustomizableTopping(id: "c2", name: "Asiago", category: .cheese, baseCalories: 90, dotColor: Color(red: 0xF3 / 255.0, green: 0xEA / 255.0, blue: 0xCA / 255.0)),
-        CustomizableTopping(id: "c3", name: "Parmesan", category: .cheese, baseCalories: 70, dotColor: Color(red: 0xEE / 255.0, green: 0xE6 / 255.0, blue: 0xCF / 255.0)),
-        CustomizableTopping(id: "c4", name: "Cheddar", category: .cheese, baseCalories: 110, dotColor: Color(red: 0xEA / 255.0, green: 0x9B / 255.0, blue: 0x3E / 255.0)),
-        CustomizableTopping(id: "c5", name: "Feta", category: .cheese, baseCalories: 80, dotColor: Color(red: 0xF9 / 255.0, green: 0xF7 / 255.0, blue: 0xF0 / 255.0)),
-        CustomizableTopping(id: "c6", name: "Gorgonzola", category: .cheese, baseCalories: 100, dotColor: Color(red: 0xDA / 255.0, green: 0xE5 / 255.0, blue: 0xD6 / 255.0)),
-        CustomizableTopping(id: "c7", name: "Ricotta", category: .cheese, baseCalories: 90, dotColor: Color.white),
-        CustomizableTopping(id: "c8", name: "Plant-based cheese", category: .cheese, baseCalories: 120, dotColor: Color(red: 0xF8 / 255.0, green: 0xEE / 255.0, blue: 0xC8 / 255.0)),
-        
-        // MEATS
-        CustomizableTopping(id: "m1", name: "Pepperoni", category: .meat, baseCalories: 120, dotColor: Color("Button_red")),
-        CustomizableTopping(id: "m2", name: "Italian sausage", category: .meat, baseCalories: 140, dotColor: Color(red: 0x86 / 255.0, green: 0x3E / 255.0, blue: 0x22 / 255.0)),
-        CustomizableTopping(id: "m4", name: "Bacon", category: .meat, baseCalories: 130, dotColor: Color(red: 0x98 / 255.0, green: 0x30 / 255.0, blue: 0x25 / 255.0)),
-        CustomizableTopping(id: "m5", name: "Canadian bacon", category: .meat, baseCalories: 80, dotColor: Color(red: 0xDA / 255.0, green: 0x72 / 255.0, blue: 0x76 / 255.0)),
-        CustomizableTopping(id: "m3", name: "Spicy chicken sausage", category: .meat, baseCalories: 110, dotColor: Color(red: 0xB5 / 255.0, green: 0x58 / 255.0, blue: 0x34 / 255.0)),
-        CustomizableTopping(id: "m7", name: "Salami", category: .meat, baseCalories: 140, dotColor: Color(red: 0x93 / 255.0, green: 0x35 / 255.0, blue: 0x2B / 255.0)),
-        CustomizableTopping(id: "m8", name: "Plant-based sausage", category: .meat, baseCalories: 120, dotColor: Color(red: 0x6E / 255.0, green: 0x4D / 255.0, blue: 0x3E / 255.0)),
-        CustomizableTopping(id: "m6", name: "Grilled Chicken", category: .meat, baseCalories: 100, dotColor: Color(red: 0xD9 / 255.0, green: 0xB1 / 255.0, blue: 0x82 / 255.0)),
-        
-        // VEGGIES & MORE
-        CustomizableTopping(id: "v1", name: "Artichokes", category: .veggie, baseCalories: 20, dotColor: Color(red: 0x7E / 255.0, green: 0x98 / 255.0, blue: 0x68 / 255.0)),
-        CustomizableTopping(id: "v2", name: "Red Onion", category: .veggie, baseCalories: 15, dotColor: Color(red: 0x8E / 255.0, green: 0x32 / 255.0, blue: 0x62 / 255.0)),
-        CustomizableTopping(id: "v3", name: "Black Olives", category: .veggie, baseCalories: 35, dotColor: Color("app_black")),
-        CustomizableTopping(id: "v4", name: "Roasted Red Peppers", category: .veggie, baseCalories: 25, dotColor: Color("Button_red")),
-        CustomizableTopping(id: "v5", name: "Mushrooms", category: .veggie, baseCalories: 10, dotColor: Color(red: 0x9C / 255.0, green: 0x87 / 255.0, blue: 0x78 / 255.0)),
-        CustomizableTopping(id: "v6", name: "Roasted Garlic Cloves", category: .veggie, baseCalories: 30, dotColor: Color(red: 0xD6 / 255.0, green: 0xC1 / 255.0, blue: 0x9B / 255.0)),
-        CustomizableTopping(id: "v7", name: "Fresh Spinach", category: .veggie, baseCalories: 10, dotColor: Color(red: 0x3D / 255.0, green: 0x70 / 255.0, blue: 0x35 / 255.0)),
-        CustomizableTopping(id: "v8", name: "Sliced Tomatoes", category: .veggie, baseCalories: 15, dotColor: Color(red: 0xD3 / 255.0, green: 0x38 / 255.0, blue: 0x2C / 255.0)),
-        CustomizableTopping(id: "v9", name: "Jalapeños", category: .veggie, baseCalories: 10, dotColor: Color(red: 0x2A / 255.0, green: 0x6E / 255.0, blue: 0x30 / 255.0)),
-        CustomizableTopping(id: "v10", name: "Pineapple", category: .veggie, baseCalories: 35, dotColor: Color(red: 0xF4 / 255.0, green: 0xC7 / 255.0, blue: 0x3C / 255.0)),
-        CustomizableTopping(id: "v11", name: "Roasted Broccoli", category: .veggie, baseCalories: 25, dotColor: Color(red: 0x35 / 255.0, green: 0x64 / 255.0, blue: 0x3A / 255.0)),
-        CustomizableTopping(id: "v12", name: "Fresh Basil", category: .veggie, baseCalories: 5, dotColor: Color(red: 0x46 / 255.0, green: 0x7A / 255.0, blue: 0x36 / 255.0)),
-        CustomizableTopping(id: "v13", name: "Roasted Corn", category: .veggie, baseCalories: 30, dotColor: Color(red: 0xE6 / 255.0, green: 0xB9 / 255.0, blue: 0x41 / 255.0)),
-        CustomizableTopping(id: "v14", name: "Arugula", category: .veggie, baseCalories: 10, dotColor: Color(red: 0x51 / 255.0, green: 0x77 / 255.0, blue: 0x3D / 255.0)),
-        CustomizableTopping(id: "v15", name: "Green peppers", category: .veggie, baseCalories: 15, dotColor: Color(red: 0x42 / 255.0, green: 0x7E / 255.0, blue: 0x3F / 255.0)),
-        CustomizableTopping(id: "v16", name: "Kalamata Olives", category: .veggie, baseCalories: 40, dotColor: Color(red: 0x47 / 255.0, green: 0x34 / 255.0, blue: 0x4B / 255.0)),
-        
-        // FINISHES (AFTER BAKE)
-        CustomizableTopping(id: "f1", name: "Balsamic Fig Glaze", category: .finish, baseCalories: 40, dotColor: Color(red: 0x50 / 255.0, green: 0x28 / 255.0, blue: 0x22 / 255.0)),
-        CustomizableTopping(id: "f2", name: "Mike’s Hot Honey", category: .finish, baseCalories: 50, dotColor: Color(red: 0xDD / 255.0, green: 0x8C / 255.0, blue: 0x26 / 255.0)),
-        CustomizableTopping(id: "f3", name: "BBQ Drizzle", category: .finish, baseCalories: 35, dotColor: Color(red: 0x70 / 255.0, green: 0x33 / 255.0, blue: 0x1E / 255.0)),
-        CustomizableTopping(id: "f4", name: "Buffalo Drizzle", category: .finish, baseCalories: 25, dotColor: Color("Button_red")),
-        CustomizableTopping(id: "f5", name: "Pesto Drizzle", category: .finish, baseCalories: 50, dotColor: Color(red: 0x58 / 255.0, green: 0x7A / 255.0, blue: 0x30 / 255.0)),
-        CustomizableTopping(id: "f6", name: "Ranch Drizzle", category: .finish, baseCalories: 60, dotColor: Color(red: 0xF3 / 255.0, green: 0xEE / 255.0, blue: 0xE4 / 255.0)),
-        CustomizableTopping(id: "f7", name: "Sri-racha Drizzle", category: .finish, baseCalories: 15, dotColor: Color(red: 0xCA / 255.0, green: 0x3A / 255.0, blue: 0x27 / 255.0)),
-        CustomizableTopping(id: "f8", name: "Red Pepper Flakes", category: .finish, baseCalories: 0, dotColor: Color(red: 0xB5 / 255.0, green: 0x31 / 255.0, blue: 0x25 / 255.0))
-    ]
-    
-    static func recipeForPizza(title: String, description: String) -> (sauceId: String, toppings: [CustomizableTopping]) {
-        let titleUpper = title.uppercased()
-        let descLower = description.lowercased()
-        
-        // If it's standard Build Your Pizza, start with default (Mozzarella, Tomato Sauce)
-        if titleUpper.contains("BUILD YOUR PIZZA") {
-            return ("s_tomato", defaultToppingsList)
-        }
-        
-        // 1. Determine Sauce
-        var sauceId = "s_tomato"
-        if titleUpper.contains("PESTO") || descLower.contains("pesto") {
-            sauceId = "s_pesto"
-        } else if titleUpper.contains("BBQ") || descLower.contains("bbq") {
-            sauceId = "s_bbq"
-        } else if titleUpper.contains("BUFFALO") || titleUpper.contains("CALEXICO") || descLower.contains("buffalo") {
-            sauceId = "s_buffalo"
-        } else if titleUpper.contains("ALFREDO") || titleUpper.contains("DOMINIC") || descLower.contains("alfredo") {
-            sauceId = "s_creamy_alfredo"
-        } else if titleUpper.contains("LUCY") || descLower.contains("garlic rub") {
-            sauceId = "s_garlic_rub"
-        } else if titleUpper.contains("DION") || descLower.contains("olive oil") {
-            sauceId = "s_olive_oil"
-        } else if titleUpper.contains("JASPER") || descLower.contains("spicy tomato") {
-            sauceId = "s_spicy_tomato"
-        }
-        
-        // 2. Determine Toppings
-        var toppingsCopy = defaultToppingsList.map { topping -> CustomizableTopping in
-            var t = topping
-            t.isSelected = false
-            return t
-        }
-        
-        func selectTopping(id: String) {
-            if let idx = toppingsCopy.firstIndex(where: { $0.id == id }) {
-                toppingsCopy[idx].isSelected = true
-            }
-        }
-        
-        // Standard recipe cheeses & meats selection
-        selectTopping(id: "c1") // Mozzarella by default
-        
-        if titleUpper.contains("PEPPERONI") || descLower.contains("pepperoni") {
-            selectTopping(id: "m1") // Pepperoni
-            selectTopping(id: "c2") // Asiago
-        }
-        if titleUpper.contains("MADDY") {
-            selectTopping(id: "c2") // Asiago
-        }
-        if titleUpper.contains("MIKE") || descLower.contains("chicken sausage") {
-            selectTopping(id: "c3") // Parmesan
-            selectTopping(id: "c7") // Ricotta
-            selectTopping(id: "m3") // Spicy Chicken Sausage
-        }
-        if titleUpper.contains("PESTO") {
-            selectTopping(id: "c5") // Feta
-            selectTopping(id: "v1") // Artichokes
-            selectTopping(id: "v14") // Arugula
-        }
-        if titleUpper.contains("CALEXICO") {
-            selectTopping(id: "c6") // Gorgonzola
-            selectTopping(id: "m6") // Grilled Chicken
-            selectTopping(id: "v9") // Jalapeños
-        }
-        if titleUpper.contains("CASPIAN") {
-            selectTopping(id: "c6") // Gorgonzola
-            selectTopping(id: "m6") // Grilled Chicken
-            selectTopping(id: "v2") // Red Onion
-        }
-        if titleUpper.contains("LUCY") {
-            selectTopping(id: "c3") // Parmesan
-            selectTopping(id: "v8") // Sliced Tomatoes
-        }
-        if titleUpper.contains("JASPER") {
-            selectTopping(id: "m2") // Mild Italian Sausage
-            selectTopping(id: "v5") // Mushrooms
-        }
-        if titleUpper.contains("DION") {
-            selectTopping(id: "c2") // Asiago
-            selectTopping(id: "v12") // Fresh Basil
-        }
-        if titleUpper.contains("TRISTAN") {
-            selectTopping(id: "c2") // Asiago
-            selectTopping(id: "v4") // Roasted Red Peppers
-            selectTopping(id: "v5") // Mushrooms
-        }
-        if titleUpper.contains("DOMINIC") {
-            selectTopping(id: "c2") // Asiago
-            selectTopping(id: "v8") // Sliced Tomatoes
-            selectTopping(id: "v12") // Fresh Basil
-            selectTopping(id: "m2") // Mild Italian Sausage
-        }
-        if titleUpper.contains("ONE TOPPING") {
-            selectTopping(id: "m1") // Pepperoni
-        }
-        
-        return (sauceId, toppingsCopy)
-    }
-    
-    // MARK: - Computed Calorie & Price Calculations
-    
-    /// Whether current pizza has no meat selected
-    var isVegetarian: Bool {
-        !toppings.contains(where: { $0.category == .meat && $0.isSelected })
-    }
-    
-    /// Calories contributed by the selected sauce, portion, and amount
-    var calculatedSauceCalories: Int {
-        guard let sauce = sauceOptions.first(where: { $0.id == selectedSauceId }), !sauce.isNoSauce else {
-            return 0
-        }
-        let raw = Double(sauce.baseCalories) * saucePortion.calorieMultiplier * sauceAmount.calorieMultiplier
-        return Int(round(raw))
-    }
-    
-    /// Total calories of a single customized pizza
-    var singlePizzaCalories: Int {
-        let sizeBase = selectedSize.baseCalories
-        let crustExtra = selectedCrust.extraCalories
-        let sauceCal = calculatedSauceCalories
-        let toppingsCal = toppings.reduce(0) { $0 + $1.calculatedCalories }
-        return sizeBase + crustExtra + sauceCal + toppingsCal
-    }
-    
-    /// Total price of a single customized pizza
-    var singlePizzaPrice: Double {
-        selectedSize.basePrice + selectedCrust.extraPrice
-    }
-    
-    /// Total final price for current quantity
-    var finalTotalPrice: Double {
-        singlePizzaPrice * Double(quantity)
-    }
-    
-    // MARK: - Salad Computed Properties
+    // MARK: - Salad Detection
     
     var isSalad: Bool {
         pizzaCategory.trimmingCharacters(in: .whitespacesAndNewlines).uppercased().contains("SALAD") ||
         pizzaTitle.uppercased().contains("SALAD")
     }
     
-    var baseSaladPrice: Double {
-        if let itemPrice = itemPrice {
-            let cleaned = itemPrice.replacingOccurrences(of: "$", with: "").trimmingCharacters(in: .whitespaces)
-            if let val = Double(cleaned) {
-                return val
-            }
+    // MARK: - API Modifiers Resolution & Calculations
+
+    private var resolvedProductMatch: (id: Int64, imageURL: URL?, price: String?)? {
+        homeViewModel.menuProductMatch(forTitle: pizzaTitle)
+    }
+
+    private var resolvedProductId: Int64? {
+        productId ?? resolvedProductMatch?.id
+    }
+
+    private var resolvedProductImageURL: URL? {
+        productImageURL ?? resolvedProductMatch?.imageURL
+    }
+
+    private var activeOptionGroupEntries: [(id: Int64, group: ModifierOptionGroup)] {
+        guard let resolvedId = resolvedProductId,
+              menuViewModel.modifierProductID == String(resolvedId),
+              let rawGroups = menuViewModel.productModifiers?.optionGroups else {
+            return []
         }
-        return 8.99
-    }
-    
-    var singleSaladPrice: Double {
-        max(3.99, baseSaladPrice + selectedSaladSize.priceModifier)
-    }
-    
-    var finalSaladTotalPrice: Double {
-        singleSaladPrice * Double(quantity)
-    }
-    
-    var saladCalories: Int {
-        let base = 60
-        let sizeAdj = selectedSaladSize == .mega ? 40 : (selectedSaladSize == .mini ? -20 : 0)
-        let dressingAdj = selectedDressing == "No dressing" ? 0 : 90
-        let toppingsAdj = selectedSaladToppings.count * 25
-        return max(30, base + sizeAdj + dressingAdj + toppingsAdj)
-    }
-    
-    // MARK: - Active Ingredient Pill Tags
-    
-    /// Formatted pills describing all customized ingredients matching snapshot
-    var activeIngredientPills: [String] {
-        var pills: [String] = []
-        
-        // 1. Sauce
-        if let sauce = sauceOptions.first(where: { $0.id == selectedSauceId }) {
-            if sauce.isNoSauce {
-                pills.append("No sauce")
-            } else {
-                let sauceName = sauce.name
-                if saucePortion == .whole && sauceAmount == .regular {
-                    pills.append("Sauce: \(sauceName)")
-                } else if saucePortion != .whole && sauceAmount != .regular {
-                    pills.append("Sauce: \(sauceName) (\(sauceAmount.rawValue), \(saucePortion.shortTitle))")
-                } else if saucePortion != .whole {
-                    pills.append("Sauce: \(sauceName) (\(saucePortion.shortTitle))")
-                } else {
-                    pills.append("Sauce: \(sauceName) (\(sauceAmount.rawValue))")
+
+        let selectedOptionIds = Set(selectedModifierOptionsByGroup.values.flatMap { $0 })
+        var visibleEntries: [(id: Int64, group: ModifierOptionGroup)] = []
+        var seenGroupIds = Set<Int64>()
+
+        for (index, group) in rawGroups.enumerated() {
+            guard group.availability?.isDisabled != true else { continue }
+            let effId = effectiveGroupId(for: group, index: index)
+
+            if let parentId = group.parentChoiceID, parentId > 0, !selectedOptionIds.contains(parentId) {
+                continue
+            }
+
+            let validOptions = activeOptions(in: group)
+            guard !validOptions.isEmpty else { continue }
+
+            if seenGroupIds.insert(effId).inserted {
+                visibleEntries.append((effId, group))
+            }
+
+            // Include nested child option groups on selected options (if any)
+            let selectedInThisGroup = Set(selectedModifierOptionsByGroup[effId] ?? [])
+            for (optIdx, option) in validOptions.enumerated() {
+                let optId = effectiveOptionId(for: option, groupId: effId, index: optIdx)
+                guard selectedInThisGroup.contains(optId), let nested = option.modifiers else { continue }
+                for (childIdx, child) in nested.enumerated() {
+                    guard let childGroup = child.asOptionGroup(),
+                          childGroup.availability?.isDisabled != true,
+                          !activeOptions(in: childGroup).isEmpty else { continue }
+                    let childId = childGroup.id ?? (effId * 1_000 + Int64(childIdx + 1))
+                    if seenGroupIds.insert(childId).inserted {
+                        visibleEntries.append((childId, childGroup))
+                    }
                 }
             }
         }
-        
-        // 2. Toppings in Category Order (Cheese, Meat, Veggie, Finish)
-        let selected = toppings.filter { $0.isSelected }
-        for topping in selected {
-            let label: String
-            if topping.portion == .whole && topping.amount == .regular {
-                label = "Add \(topping.name)"
-            } else if topping.portion != .whole && topping.amount != .regular {
-                label = "Add \(topping.name) (\(topping.amount.rawValue), \(topping.portion.shortTitle))"
-            } else if topping.portion != .whole {
-                label = "Add \(topping.name) (\(topping.portion.shortTitle))"
-            } else {
-                label = "Add \(topping.name) (\(topping.amount.rawValue))"
-            }
-            pills.append(label)
+
+        return visibleEntries
+    }
+
+    private var activeOptionGroups: [ModifierOptionGroup] {
+        activeOptionGroupEntries.map(\.group)
+    }
+
+    private func effectiveGroupId(for group: ModifierOptionGroup, index: Int) -> Int64 {
+        group.id ?? Int64(100_000 + index)
+    }
+
+    private func effectiveOptionId(for option: ModifierOption, groupId: Int64, index: Int) -> Int64 {
+        option.id ?? (groupId * 1_000 + Int64(index + 1))
+    }
+
+    private var hasLoadedAPIModifiers: Bool {
+        !activeOptionGroups.isEmpty
+    }
+
+    private var hasReceivedEmptyAPIModifiers: Bool {
+        guard let resolvedId = resolvedProductId,
+              menuViewModel.modifierProductID == String(resolvedId),
+              !menuViewModel.isModifierLoading,
+              menuViewModel.modifierErrorMessage == nil else {
+            return false
         }
-        
-        return pills
+        return activeOptionGroups.isEmpty
+    }
+
+    private func activeOptions(in group: ModifierOptionGroup) -> [ModifierOption] {
+        (group.options ?? []).filter { option in
+            guard option.availability?.isDisabled != true else { return false }
+            let name = option.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return !name.isEmpty
+        }
+    }
+
+    private func minSelectCount(for group: ModifierOptionGroup) -> Int {
+        if let raw = group.minSelects?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let parsed = Int(raw) {
+            return max(0, parsed)
+        }
+        return group.mandatory == true ? 1 : 0
+    }
+
+    private func maxSelectCount(for group: ModifierOptionGroup) -> Int? {
+        if let raw = group.maxSelects?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let parsed = Int(raw), parsed > 0 {
+            return parsed
+        }
+        return nil
+    }
+
+    private func isSingleSelectGroup(_ group: ModifierOptionGroup) -> Bool {
+        if let maxCount = maxSelectCount(for: group) {
+            return maxCount == 1
+        }
+        let descLower = (group.description ?? "").lowercased()
+        if descLower.contains("size")
+            || descLower.contains("crust")
+            || descLower.contains("sauce") && !descLower.contains("finishing")
+            || descLower.contains("green")
+            || descLower.contains("dressing")
+            || descLower.contains("base") {
+            return true
+        }
+        if group.mandatory == true {
+            return activeOptions(in: group).count <= 6
+        }
+        return false
+    }
+
+    private func initializeDefaultSelectionsIfNeeded() {
+        guard let resolvedId = resolvedProductId,
+              menuViewModel.modifierProductID == String(resolvedId),
+              let rawGroups = menuViewModel.productModifiers?.optionGroups,
+              !rawGroups.isEmpty else { return }
+
+        let key = "\(resolvedId)_\(rawGroups.count)"
+        guard initializedModifierKey != key else { return }
+
+        var initialSelections: [Int64: [Int64]] = [:]
+
+        func defaultOptionIds(for group: ModifierOptionGroup, groupId: Int64) -> [Int64] {
+            let options = activeOptions(in: group)
+            guard !options.isEmpty else { return [] }
+            var chosen: [Int64] = []
+            for (optIdx, opt) in options.enumerated() where opt.isDefault == true {
+                chosen.append(effectiveOptionId(for: opt, groupId: groupId, index: optIdx))
+            }
+            let minRequired = minSelectCount(for: group)
+            if chosen.count < minRequired {
+                for (optIdx, opt) in options.enumerated() {
+                    let optId = effectiveOptionId(for: opt, groupId: groupId, index: optIdx)
+                    if !chosen.contains(optId) {
+                        chosen.append(optId)
+                        if chosen.count >= minRequired { break }
+                    }
+                }
+            }
+            if isSingleSelectGroup(group), chosen.count > 1, let first = chosen.first {
+                chosen = [first]
+            }
+            return chosen
+        }
+
+        // Multi-pass so parentChoiceID and nested child groups unlock and get defaults too
+        for _ in 0..<5 {
+            var addedAny = false
+            let selectedIds = Set(initialSelections.values.flatMap { $0 })
+
+            for (index, group) in rawGroups.enumerated() {
+                guard group.availability?.isDisabled != true else { continue }
+                if let parentId = group.parentChoiceID, parentId > 0, !selectedIds.contains(parentId) {
+                    continue
+                }
+                let effId = effectiveGroupId(for: group, index: index)
+                if initialSelections[effId] == nil {
+                    let chosen = defaultOptionIds(for: group, groupId: effId)
+                    if !chosen.isEmpty {
+                        initialSelections[effId] = chosen
+                        addedAny = true
+                    }
+                }
+
+                // Also initialize defaults for nested option.modifiers groups
+                let selectedInThisGroup = Set(initialSelections[effId] ?? [])
+                for (optIdx, opt) in activeOptions(in: group).enumerated() {
+                    let optId = effectiveOptionId(for: opt, groupId: effId, index: optIdx)
+                    guard selectedInThisGroup.contains(optId), let nested = opt.modifiers else { continue }
+                    for (childIdx, child) in nested.enumerated() {
+                        guard let childGroup = child.asOptionGroup(),
+                              childGroup.availability?.isDisabled != true else { continue }
+                        let childId = childGroup.id ?? (effId * 1_000 + Int64(childIdx + 1))
+                        if initialSelections[childId] == nil {
+                            let childChosen = defaultOptionIds(for: childGroup, groupId: childId)
+                            if !childChosen.isEmpty {
+                                initialSelections[childId] = childChosen
+                                addedAny = true
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !addedAny { break }
+        }
+
+        selectedModifierOptionsByGroup = initialSelections
+        apiOptionAmounts = [:]
+        initializedModifierKey = key
+    }
+
+    private func toggleOption(_ optionId: Int64, in group: ModifierOptionGroup, groupId: Int64) {
+        var current = selectedModifierOptionsByGroup[groupId] ?? []
+        let minReq = minSelectCount(for: group)
+        let maxAllowed = maxSelectCount(for: group)
+
+        if isSingleSelectGroup(group) {
+            if current.contains(optionId) {
+                if minReq == 0 {
+                    current.removeAll()
+                }
+            } else {
+                current = [optionId]
+            }
+        } else {
+            if let idx = current.firstIndex(of: optionId) {
+                if current.count > minReq {
+                    current.remove(at: idx)
+                    apiOptionAmounts.removeValue(forKey: optionId)
+                }
+            } else {
+                if let maxAllowed, current.count >= maxAllowed {
+                    if maxAllowed == 1 {
+                        current = [optionId]
+                    } else {
+                        let removed = current.removeFirst()
+                        apiOptionAmounts.removeValue(forKey: removed)
+                        current.append(optionId)
+                    }
+                } else {
+                    current.append(optionId)
+                }
+            }
+        }
+
+        selectedModifierOptionsByGroup[groupId] = current
+        isCustomBuildActive = true
+    }
+
+    private var selectedAPIOptionEntries: [(group: ModifierOptionGroup, groupId: Int64, option: ModifierOption, optionId: Int64)] {
+        var entries: [(ModifierOptionGroup, Int64, ModifierOption, Int64)] = []
+        for entry in activeOptionGroupEntries {
+            let groupId = entry.id
+            let group = entry.group
+            let selectedIds = selectedModifierOptionsByGroup[groupId] ?? []
+            let options = activeOptions(in: group)
+            for (optIdx, opt) in options.enumerated() {
+                let optId = effectiveOptionId(for: opt, groupId: groupId, index: optIdx)
+                if selectedIds.contains(optId) {
+                    entries.append((group, groupId, opt, optId))
+                }
+            }
+        }
+        return entries
+    }
+
+    private var selectedSizeOptionTitle: String? {
+        selectedAPIOptionEntries.first { entry in
+            (entry.group.description ?? "").lowercased().contains("size")
+        }?.option.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var canvasPizzaSize: PizzaSize {
+        let lower = (selectedSizeOptionTitle ?? "").lowercased()
+        if lower.contains("mega") { return .mega }
+        if lower.contains("mini") { return .mini }
+        return .mod
+    }
+
+    private var canvasSauceId: String {
+        guard let sauceOption = selectedAPIOptionEntries.first(where: { entry in
+            let g = (entry.group.description ?? "").lowercased()
+            return g.contains("sauce") && !g.contains("finish")
+        })?.option.name?.lowercased() else {
+            return "s_no_sauce"
+        }
+        if sauceOption.contains("no sauce") { return "s_no_sauce" }
+        if sauceOption.contains("spicy tomato") { return "s_spicy_tomato" }
+        if sauceOption.contains("tomato") { return "s_tomato" }
+        if sauceOption.contains("alfredo") { return "s_creamy_alfredo" }
+        if sauceOption.contains("bbq") { return "s_bbq" }
+        if sauceOption.contains("buffalo") { return "s_buffalo" }
+        if sauceOption.contains("pesto") { return "s_pesto" }
+        if sauceOption.contains("garlic") { return "s_garlic_rub" }
+        if sauceOption.contains("olive") { return "s_olive_oil" }
+        return "s_tomato"
+    }
+
+    private var canvasToppings: [CustomizableTopping] {
+        selectedAPIOptionEntries.compactMap { entry in
+            let g = (entry.group.description ?? "").lowercased()
+            let category: ToppingCategory
+            if g.contains("cheese") {
+                category = .cheese
+            } else if g.contains("meat") {
+                category = .meat
+            } else if g.contains("veggie") {
+                category = .veggie
+            } else if g.contains("finish") {
+                category = .finish
+            } else {
+                return nil
+            }
+            let amount = apiOptionAmounts[entry.optionId] ?? .regular
+            return CustomizableTopping(
+                id: "api_\(entry.optionId)",
+                name: entry.option.name ?? "",
+                category: category,
+                baseCalories: 0,
+                dotColor: Color("Button_red"),
+                isSelected: true,
+                portion: .whole,
+                amount: amount
+            )
+        }
+    }
+
+    private var isSelectedBuildVegetarian: Bool {
+        !selectedAPIOptionEntries.contains { entry in
+            let g = (entry.group.description ?? "").lowercased()
+            return g.contains("meat")
+        }
+    }
+
+    private var missingMandatoryGroups: [ModifierOptionGroup] {
+        activeOptionGroupEntries.compactMap { entry in
+            let minReq = minSelectCount(for: entry.group)
+            guard minReq > 0 else { return nil }
+            let count = selectedModifierOptionsByGroup[entry.id]?.count ?? 0
+            return count < minReq ? entry.group : nil
+        }
+    }
+
+    private var baseItemPriceValue: Double {
+        let priceText = itemPrice ?? resolvedProductMatch?.price
+        if let priceText {
+            let cleaned = priceText.replacingOccurrences(of: "$", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if let value = Double(cleaned), value >= 0 {
+                return value
+            }
+        }
+        return 0.0
+    }
+
+    private var apiModifierExtraPrice: Double {
+        selectedAPIOptionEntries.reduce(0.0) { $0 + ($1.option.cost ?? 0.0) }
+    }
+
+    private var effectiveSinglePizzaPrice: Double {
+        baseItemPriceValue + apiModifierExtraPrice
+    }
+
+    private var effectiveFinalTotalPrice: Double {
+        effectiveSinglePizzaPrice * Double(quantity)
+    }
+
+    private var apiCalculatedCalories: Int {
+        selectedAPIOptionEntries.reduce(0) { sum, entry in
+            let baseCal = Int(entry.option.baseCalories?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0
+            let amount = apiOptionAmounts[entry.optionId] ?? .regular
+            return sum + Int(round(Double(baseCal) * amount.calorieMultiplier))
+        }
+    }
+
+    private var effectiveSinglePizzaCalories: Int {
+        hasLoadedAPIModifiers ? apiCalculatedCalories : 0
+    }
+
+    private var effectiveSingleSaladPrice: Double {
+        baseItemPriceValue + apiModifierExtraPrice
+    }
+
+    private var effectiveFinalSaladTotalPrice: Double {
+        effectiveSingleSaladPrice * Double(quantity)
+    }
+
+    private var effectiveSaladCalories: Int {
+        hasLoadedAPIModifiers ? apiCalculatedCalories : 0
+    }
+
+    private var apiSelectedDetailsSummary: String {
+        let parts = selectedAPIOptionEntries.compactMap { entry -> String? in
+            guard let optName = entry.option.name?.trimmingCharacters(in: .whitespacesAndNewlines), !optName.isEmpty else {
+                return nil
+            }
+            let amount = apiOptionAmounts[entry.optionId] ?? .regular
+            let amountSuffix = amount == .regular ? "" : " (\(amount.rawValue))"
+            let groupTitle = entry.group.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if isSingleSelectGroup(entry.group), !groupTitle.isEmpty {
+                return "\(groupTitle): \(optName)\(amountSuffix)"
+            }
+            return "\(optName)\(amountSuffix)"
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: - Active Ingredient Pill Tags
+    
+    /// Array of ingredient pill tags displayed below the pizza illustration from API selections
+    var activeIngredientPills: [String] {
+        guard hasLoadedAPIModifiers else { return [] }
+        return selectedAPIOptionEntries.compactMap { entry in
+            guard let optName = entry.option.name?.trimmingCharacters(in: .whitespacesAndNewlines), !optName.isEmpty else {
+                return nil
+            }
+            let amount = apiOptionAmounts[entry.optionId] ?? .regular
+            let amountSuffix = amount == .regular ? "" : " (\(amount.rawValue))"
+            let groupName = entry.group.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if isSingleSelectGroup(entry.group), !groupName.isEmpty {
+                return "\(groupName): \(optName)\(amountSuffix)"
+            }
+            return "Add \(optName)\(amountSuffix)"
+        }
     }
     
     // MARK: - Body
@@ -737,6 +754,20 @@ struct MenuCustomizationView: View {
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
+        .task(id: resolvedProductId) {
+            guard let id = resolvedProductId else { return }
+            await menuViewModel.fetchModifiers(
+                for: String(id),
+                deliveryMode: homeViewModel.currentDeliveryMode
+            )
+            initializeDefaultSelectionsIfNeeded()
+        }
+        .onChange(of: menuViewModel.modifierProductID) { _ in
+            initializeDefaultSelectionsIfNeeded()
+        }
+        .onChange(of: menuViewModel.productModifiers?.optionGroups?.count ?? 0) { _ in
+            initializeDefaultSelectionsIfNeeded()
+        }
     }
     
     // MARK: - Custom Top Navigation Bar
@@ -803,39 +834,53 @@ struct MenuCustomizationView: View {
                     .frame(height: 235)
                 
                 if isCustomBuildActive {
-                    // Real-Time Animated Pizza Canvas with SwiftUI Animations
+                    // Real-Time Animated Pizza Canvas driven purely by API selections
                     InteractivePizzaCanvasView(
-                        selectedSauceId: selectedSauceId,
-                        saucePortion: saucePortion,
-                        sauceAmount: sauceAmount,
-                        toppings: toppings,
+                        selectedSauceId: canvasSauceId,
+                        saucePortion: .whole,
+                        sauceAmount: .regular,
+                        toppings: canvasToppings,
                         recipeStyle: showRecipeStyle ? recipeStyle : .whole,
-                        pizzaSize: selectedSize
+                        pizzaSize: canvasPizzaSize
                     )
                     .transition(.asymmetric(
                         insertion: .scale(scale: 0.94).combined(with: .opacity),
                         removal: .scale(scale: 0.94).combined(with: .opacity)
                     ))
                 } else {
-                    // High-resolution Pizza Image (shows specific recipe image if available)
-                    if let uiImg = UIImage(named: pizzaImageName) {
-                        Image(uiImage: uiImg)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 205, height: 205)
-                            .clipShape(Circle())
-                            .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 4)
-                            .transition(.asymmetric(
-                                insertion: .scale(scale: 0.94).combined(with: .opacity),
-                                removal: .scale(scale: 0.94).combined(with: .opacity)
-                            ))
+                    if let imageURL = resolvedProductImageURL {
+                        AsyncImage(url: imageURL) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image
+                                    .resizable()
+                                    .scaledToFill()
+                            default:
+                                Circle()
+                                    .fill(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0))
+                                    .overlay(
+                                        Image(systemName: "photo")
+                                            .font(.system(size: 28))
+                                            .foregroundColor(Color("text_gary"))
+                                    )
+                            }
+                        }
+                        .frame(width: 205, height: 205)
+                        .clipShape(Circle())
+                        .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 4)
+                        .transition(.asymmetric(
+                            insertion: .scale(scale: 0.94).combined(with: .opacity),
+                            removal: .scale(scale: 0.94).combined(with: .opacity)
+                        ))
                     } else {
-                        Image("PizzaOn")
-                            .resizable()
-                            .scaledToFill()
+                        Circle()
+                            .fill(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0))
+                            .overlay(
+                                Image(systemName: "photo")
+                                    .font(.system(size: 28))
+                                    .foregroundColor(Color("text_gary"))
+                            )
                             .frame(width: 205, height: 205)
-                            .clipShape(Circle())
-                            .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 4)
                             .transition(.asymmetric(
                                 insertion: .scale(scale: 0.94).combined(with: .opacity),
                                 removal: .scale(scale: 0.94).combined(with: .opacity)
@@ -898,177 +943,51 @@ struct MenuCustomizationView: View {
                 .foregroundColor(Color("app_black"))
             
             // Subtitle
-            Text(pizzaDescription)
-                .font(.barlowRegular(size: 14))
-                .foregroundColor(Color("text_gary"))
-                .lineSpacing(2)
+            if !pizzaDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(pizzaDescription)
+                    .font(.barlowRegular(size: 14))
+                    .foregroundColor(Color("text_gary"))
+                    .lineSpacing(2)
+            }
             
-            // Veg Tag + Calorie info
-            HStack(spacing: 8) {
-                if isVegetarian {
-                    // Veg Badge
-                    HStack(spacing: 4.5) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 2.5)
-                                .stroke(Color(red: 0x38 / 255.0, green: 0x7E / 255.0, blue: 0x3C / 255.0), lineWidth: 1.4)
-                                .frame(width: 14, height: 14)
+            // Veg Tag (from API selection) + Calorie info
+            if hasLoadedAPIModifiers {
+                HStack(spacing: 8) {
+                    if isSelectedBuildVegetarian {
+                        HStack(spacing: 4.5) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 2.5)
+                                    .stroke(Color(red: 0x38 / 255.0, green: 0x7E / 255.0, blue: 0x3C / 255.0), lineWidth: 1.4)
+                                    .frame(width: 14, height: 14)
+                                
+                                Circle()
+                                    .fill(Color(red: 0x38 / 255.0, green: 0x7E / 255.0, blue: 0x3C / 255.0))
+                                    .frame(width: 6, height: 6)
+                            }
                             
-                            Circle()
-                                .fill(Color(red: 0x38 / 255.0, green: 0x7E / 255.0, blue: 0x3C / 255.0))
-                                .frame(width: 6, height: 6)
+                            Text("Veg")
+                                .font(.barlowBold(size: 12))
+                                .foregroundColor(Color(red: 0x38 / 255.0, green: 0x7E / 255.0, blue: 0x3C / 255.0))
                         }
-                        
-                        Text("Veg")
-                            .font(.barlowBold(size: 12))
-                            .foregroundColor(Color(red: 0x38 / 255.0, green: 0x7E / 255.0, blue: 0x3C / 255.0))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(Color(red: 0xD0 / 255.0, green: 0xD8 / 255.0, blue: 0xC8 / 255.0), lineWidth: 1.0)
+                                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white))
+                        )
                     }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .stroke(Color(red: 0xD0 / 255.0, green: 0xD8 / 255.0, blue: 0xC8 / 255.0), lineWidth: 1.0)
-                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white))
-                    )
+                    
+                    if effectiveSinglePizzaCalories > 0 {
+                        Text("\(effectiveSinglePizzaCalories) cal")
+                            .font(.barlowRegular(size: 13.5))
+                            .foregroundColor(Color("text_gary"))
+                    }
                 }
-                
-                Text(singlePizzaCalories == 680 ? "680 cal standard" : "\(singlePizzaCalories) cal standard")
-                    .font(.barlowRegular(size: 13.5))
-                    .foregroundColor(Color("text_gary"))
+                .padding(.top, 4)
             }
-            .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    
-    // MARK: - 3. Size Selection Section
-    
-    private var sizeSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("SIZE")
-                .font(.oswaldLight(size: 20))
-                .tracking(0.8)
-                .foregroundColor(Color("app_black"))
-            
-            HStack(spacing: 8) {
-                ForEach(PizzaSize.allCases) { size in
-                    sizeCard(size)
-                }
-            }
-            .frame(maxWidth: .infinity)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    
-    private func sizeCard(_ size: PizzaSize) -> some View {
-        let isSelected = selectedSize == size
-        
-        return Button(action: {
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                selectedSize = size
-                isCustomBuildActive = true
-            }
-        }) {
-            VStack(spacing: 4) {
-                Text(size.rawValue)
-                    .font(.oswaldMedium(size: 16))
-                    .foregroundColor(Color("app_black"))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                
-                Text(size.dimensionText)
-                    .font(.barlowRegular(size: 12))
-                    .foregroundColor(Color("text_gary"))
-                    .lineLimit(1)
-                
-                Text(size.priceText)
-                    .font(.barlowBold(size: 13))
-                    .foregroundColor(Color("app_black"))
-                    .padding(.top, 2)
-                    .lineLimit(1)
-                
-                Text("\(size.baseCalories) cal")
-                    .font(.barlowRegular(size: 11))
-                    .foregroundColor(Color("Button_red"))
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .padding(.horizontal, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(isSelected ? Color(red: 0xFD / 255.0, green: 0xF2 / 255.0, blue: 0xF4 / 255.0) : Color.white)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(isSelected ? Color("Button_red") : Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: isSelected ? 1.6 : 1.2)
-            )
-            .shadow(color: Color.black.opacity(0.02), radius: 3, x: 0, y: 1)
-        }
-        .buttonStyle(PlainButtonStyle())
-    }
-    
-    // MARK: - 4. Crust Selection Section
-    
-    private var crustSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("CRUST")
-                .font(.oswaldLight(size: 20))
-                .tracking(0.8)
-                .foregroundColor(Color("app_black"))
-            
-            HStack(spacing: 8) {
-                ForEach(PizzaCrust.allCases) { crust in
-                    crustCard(crust)
-                }
-            }
-            .frame(maxWidth: .infinity)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    
-    private func crustCard(_ crust: PizzaCrust) -> some View {
-        let isSelected = selectedCrust == crust
-        
-        return Button(action: {
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                selectedCrust = crust
-                isCustomBuildActive = true
-            }
-        }) {
-            VStack(spacing: 3) {
-                Text(crust.rawValue)
-                    .font(.barlowSemiBold(size: 13.5))
-                    .foregroundColor(Color("app_black"))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                
-                if crust.extraPrice > 0 {
-                    Text("+$\(String(format: "%.2f", crust.extraPrice)) · +\(crust.extraCalories) cal")
-                        .font(.barlowRegular(size: 10))
-                        .foregroundColor(Color("Button_red"))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                } else {
-                    Text("Included · 0 cal")
-                        .font(.barlowRegular(size: 10))
-                        .foregroundColor(Color("text_gary"))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .padding(.horizontal, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(isSelected ? Color(red: 0xFD / 255.0, green: 0xF2 / 255.0, blue: 0xF4 / 255.0) : Color.white)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(isSelected ? Color("Button_red") : Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: isSelected ? 1.6 : 1.2)
-            )
-        }
-        .buttonStyle(PlainButtonStyle())
     }
     
     // MARK: - 5. Recipe Style Section
@@ -1126,130 +1045,13 @@ struct MenuCustomizationView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     
-    // MARK: - 6. Sauce Selection Section (3-Column Box Grid)
-    
-    private var sauceSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("SAUCE")
-                .font(.oswaldLight(size: 20))
-                .tracking(0.8)
-                .foregroundColor(Color("app_black"))
-            
-            let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
-            
-            LazyVGrid(columns: columns, spacing: 10) {
-                ForEach(sauceOptions) { sauce in
-                    let isSelected = selectedSauceId == sauce.id
-                    ingredientBoxCard(
-                        title: sauce.name,
-                        subtitle: "Included",
-                        isSelected: isSelected,
-                        assetImageName: sauce.assetImageName,
-                        fallbackColor: sauce.dotColor,
-                        isNoSauce: sauce.isNoSauce,
-                        onTap: {
-                            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                                selectedSauceId = sauce.id
-                                isCustomBuildActive = true
-                            }
-                        }
-                    )
-                }
-            }
-            
-            // Amount selector directly below the grid when a sauce is selected (and not "No sauce")
-            if let activeSauce = sauceOptions.first(where: { $0.id == selectedSauceId }), !activeSauce.isNoSauce {
-                amountSelectorView(
-                    title: "\(activeSauce.name) amount",
-                    amount: $sauceAmount
-                )
-                .padding(.top, 4)
-            }
-            
-            Divider()
-                .background(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0))
-                .padding(.top, 6)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    
-    // MARK: - 7. Toppings Category Section (3-Column Box Grid)
-    
-    private func categorySection(_ category: ToppingCategory) -> some View {
-        let categoryToppings = toppings.filter { $0.category == category }
-        let selectedToppings = categoryToppings.filter { $0.isSelected }
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
-        
-        return VStack(alignment: .leading, spacing: 12) {
-            // Category Header Row
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(category.rawValue)
-                    .font(.oswaldLight(size: 20))
-                    .tracking(0.8)
-                    .foregroundColor(Color("app_black"))
-                    .lineLimit(1)
-                
-                Text("· \(category.subtitle)")
-                    .font(.barlowRegular(size: 13))
-                    .foregroundColor(Color("text_gary"))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                
-                Spacer()
-            }
-            
-            // 3-Column Boxes Grid
-            LazyVGrid(columns: columns, spacing: 10) {
-                ForEach(categoryToppings) { topping in
-                    let isSelected = topping.isSelected
-                    ingredientBoxCard(
-                        title: topping.name,
-                        subtitle: "Included",
-                        isSelected: isSelected,
-                        assetImageName: topping.assetImageName,
-                        fallbackColor: topping.dotColor,
-                        isNoSauce: false,
-                        onTap: {
-                            guard let idx = toppings.firstIndex(where: { $0.id == topping.id }) else { return }
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) {
-                                toppings[idx].isSelected.toggle()
-                                isCustomBuildActive = true
-                            }
-                        }
-                    )
-                }
-            }
-            
-            // Amount rows directly below the grid for all selected toppings in this category
-            if !selectedToppings.isEmpty {
-                VStack(spacing: 8) {
-                    ForEach(selectedToppings) { topping in
-                        if let idx = toppings.firstIndex(where: { $0.id == topping.id }) {
-                            amountSelectorView(
-                                title: topping.name,
-                                amount: $toppings[idx].amount
-                            )
-                        }
-                    }
-                }
-                .padding(.top, 4)
-            }
-            
-            Divider()
-                .background(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0))
-                .padding(.top, 6)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    
-    // MARK: - Ingredient Box Card (Unified for Sauces & Toppings)
+    // MARK: - Ingredient Box Card (Unified for API Sauces & Toppings)
     
     private func ingredientBoxCard(
         title: String,
         subtitle: String = "Included",
         isSelected: Bool,
-        assetImageName: String?,
-        fallbackColor: Color,
+        imageURL: URL? = nil,
         isNoSauce: Bool = false,
         onTap: @escaping () -> Void
     ) -> some View {
@@ -1263,17 +1065,25 @@ struct MenuCustomizationView: View {
                     
                     if isNoSauce {
                         noSauceCircleView
-                    } else if let asset = assetImageName, UIImage(named: asset) != nil {
-                        Image(asset)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 44, height: 44)
-                            .clipShape(Circle())
+                    } else if let imageURL {
+                        AsyncImage(url: imageURL) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image
+                                    .resizable()
+                                    .scaledToFill()
+                            default:
+                                Image(systemName: "circle.dashed")
+                                    .font(.system(size: 18))
+                                    .foregroundColor(Color("text_gary"))
+                            }
+                        }
+                        .frame(width: 44, height: 44)
+                        .clipShape(Circle())
                     } else {
-                        Circle()
-                            .fill(fallbackColor)
-                            .frame(width: 30, height: 30)
-                            .overlay(Circle().stroke(Color.black.opacity(0.12), lineWidth: 0.8))
+                        Image(systemName: "circle.dashed")
+                            .font(.system(size: 18))
+                            .foregroundColor(Color("text_gary"))
                     }
                 }
                 .padding(.top, 12)
@@ -1406,15 +1216,15 @@ struct MenuCustomizationView: View {
                 .foregroundColor(Color("app_black"))
             
             VStack(spacing: 8) {
-                nutritionRow(label: "Calories", value: "\(singlePizzaCalories) cal", isBold: true)
+                nutritionRow(label: "Calories", value: "\(effectiveSinglePizzaCalories) cal", isBold: true)
                 Divider()
-                nutritionRow(label: "Total Fat", value: "\(Int(Double(singlePizzaCalories) * 0.034))g")
+                nutritionRow(label: "Total Fat", value: "\(Int(Double(effectiveSinglePizzaCalories) * 0.034))g")
                 Divider()
-                nutritionRow(label: "Total Carbohydrates", value: "\(Int(Double(singlePizzaCalories) * 0.105))g")
+                nutritionRow(label: "Total Carbohydrates", value: "\(Int(Double(effectiveSinglePizzaCalories) * 0.105))g")
                 Divider()
-                nutritionRow(label: "Sodium", value: "\(Int(Double(singlePizzaCalories) * 1.73))mg")
+                nutritionRow(label: "Sodium", value: "\(Int(Double(effectiveSinglePizzaCalories) * 1.73))mg")
                 Divider()
-                nutritionRow(label: "Protein", value: "\(Int(Double(singlePizzaCalories) * 0.044))g")
+                nutritionRow(label: "Protein", value: "\(Int(Double(effectiveSinglePizzaCalories) * 0.044))g")
             }
             .padding(14)
             .background(
@@ -1491,28 +1301,26 @@ struct MenuCustomizationView: View {
                 )
                 
                 // ADD TO CART Button
+                let canSubmit = resolvedProductId != nil && !menuViewModel.isModifierLoading && menuViewModel.modifierErrorMessage == nil && missingMandatoryGroups.isEmpty
                 Button(action: {
-                    let sauceName = sauceOptions.first(where: { $0.id == selectedSauceId })?.name ?? "Tomato"
-                    let selectedToppingNames = toppings.filter { $0.isSelected }.map { $0.name }
-                    let toppingsSummary = selectedToppingNames.isEmpty ? "" : " · " + selectedToppingNames.joined(separator: ", ")
-                    let detailsText = "\(selectedSize.rawValue) · \(selectedCrust.rawValue) crust · \(sauceName) sauce" + toppingsSummary
+                    let detailsText = apiSelectedDetailsSummary.isEmpty ? "Standard build" : apiSelectedDetailsSummary
                     
                     CartManager.shared.addItem(
                         title: pizzaTitle,
-                        price: singlePizzaPrice,
+                        price: effectiveSinglePizzaPrice,
                         quantity: quantity,
                         details: detailsText,
-                        calories: singlePizzaCalories,
+                        calories: effectiveSinglePizzaCalories,
                         imageName: pizzaImageName
                     )
                     
-                    onAddToCart?(quantity, finalTotalPrice, singlePizzaCalories)
+                    onAddToCart?(quantity, effectiveFinalTotalPrice, effectiveSinglePizzaCalories)
                     showAddedToast = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                         dismiss()
                     }
                 }) {
-                    Text("ADD TO CART — $\(String(format: "%.2f", finalTotalPrice))")
+                    Text("ADD TO CART — $\(String(format: "%.2f", effectiveFinalTotalPrice))")
                         .font(.oswaldMedium(size: 15))
                         .tracking(0.8)
                         .foregroundColor(.white)
@@ -1520,31 +1328,41 @@ struct MenuCustomizationView: View {
                         .frame(height: 50)
                         .background(
                             Capsule()
-                                .fill(Color("Button_red"))
-                                .shadow(color: Color("Button_red").opacity(0.35), radius: 6, x: 0, y: 3)
+                                .fill(canSubmit ? Color("Button_red") : Color.gray.opacity(0.45))
+                                .shadow(color: canSubmit ? Color("Button_red").opacity(0.35) : .clear, radius: 6, x: 0, y: 3)
                         )
                 }
+                .disabled(!canSubmit)
                 .buttonStyle(PlainButtonStyle())
             }
             
             // Row 2: Final Total Calorie Count Display (Directly below Add to Cart Button as requested!)
-            HStack(spacing: 6) {
-                Image(systemName: "flame.fill")
-                    .font(.system(size: 13))
-                    .foregroundColor(Color.orange)
-                
-                Text("Total Calories: \(singlePizzaCalories * quantity) cal")
-                    .font(.barlowBold(size: 14))
-                    .foregroundColor(Color("app_black"))
-                
-                if quantity > 1 {
-                    Text("(\(singlePizzaCalories) cal each)")
-                        .font(.barlowRegular(size: 12.5))
-                        .foregroundColor(Color("text_gary"))
+            if !missingMandatoryGroups.isEmpty {
+                let missingNames = missingMandatoryGroups.compactMap(\.description).joined(separator: ", ")
+                Text("Select required: \(missingNames)")
+                    .font(.barlowMedium(size: 12.5))
+                    .foregroundColor(Color("Button_red"))
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 2)
+            } else {
+                HStack(spacing: 6) {
+                    Image(systemName: "flame.fill")
+                        .font(.system(size: 13))
+                        .foregroundColor(Color.orange)
+                    
+                    Text("Total Calories: \(effectiveSinglePizzaCalories * quantity) cal")
+                        .font(.barlowBold(size: 14))
+                        .foregroundColor(Color("app_black"))
+                    
+                    if quantity > 1 {
+                        Text("(\(effectiveSinglePizzaCalories) cal each)")
+                            .font(.barlowRegular(size: 12.5))
+                            .foregroundColor(Color("text_gary"))
+                    }
                 }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 2)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 2)
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
@@ -1556,6 +1374,330 @@ struct MenuCustomizationView: View {
         )
     }
     
+    // MARK: - Dynamic API Modifier Sections
+
+    @ViewBuilder
+    private var apiModifierContentSections: some View {
+        if resolvedProductId == nil {
+            Text("Customization options are unavailable for this item.")
+                .font(.barlowRegular(size: 13.5))
+                .foregroundColor(Color("text_gary"))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.white)
+                )
+        } else if menuViewModel.isModifierLoading && !hasLoadedAPIModifiers {
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("Loading customization options...")
+                    .font(.barlowMedium(size: 14))
+                    .foregroundColor(Color("text_gary"))
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.vertical, 24)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.white)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: 1.2)
+                    )
+            )
+        } else if let errorMsg = menuViewModel.modifierErrorMessage, !hasLoadedAPIModifiers {
+            VStack(spacing: 10) {
+                Text(errorMsg)
+                    .font(.barlowRegular(size: 13.5))
+                    .foregroundColor(Color("text_gary"))
+                    .multilineTextAlignment(.center)
+                
+                if let id = resolvedProductId {
+                    Button("Retry") {
+                        Task {
+                            await menuViewModel.fetchModifiers(
+                                for: String(id),
+                                deliveryMode: homeViewModel.currentDeliveryMode
+                            )
+                            initializeDefaultSelectionsIfNeeded()
+                        }
+                    }
+                    .font(.barlowBold(size: 14))
+                    .foregroundColor(Color("Button_red"))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(20)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.white)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: 1.2)
+                    )
+            )
+        } else if hasLoadedAPIModifiers {
+            let entries = activeOptionGroupEntries
+            let isSizeOrCrust: (ModifierOptionGroup) -> Bool = { group in
+                let lower = (group.description ?? "").lowercased()
+                return lower.contains("size") || lower.contains("crust")
+            }
+            let topEntries = entries.filter { isSizeOrCrust($0.group) }
+            let remainingEntries = entries.filter { !isSizeOrCrust($0.group) }
+
+            ForEach(topEntries, id: \.id) { entry in
+                apiModifierGroupSection(entry.group, groupId: entry.id)
+            }
+
+            if showRecipeStyle && !isSalad {
+                recipeStyleSection
+            }
+
+            ForEach(remainingEntries, id: \.id) { entry in
+                apiModifierGroupSection(entry.group, groupId: entry.id)
+            }
+        } else if hasReceivedEmptyAPIModifiers {
+            Text("No additional customization options for this item.")
+                .font(.barlowRegular(size: 13.5))
+                .foregroundColor(Color("text_gary"))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.white)
+                )
+        }
+    }
+
+    private func apiModifierGroupSection(_ group: ModifierOptionGroup, groupId: Int64) -> some View {
+        let groupTitle = (group.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? group.description!
+            : "OPTIONS"
+        let options = activeOptions(in: group)
+        let selectedIds = selectedModifierOptionsByGroup[groupId] ?? []
+        let minReq = minSelectCount(for: group)
+        let maxAllowed = maxSelectCount(for: group)
+        let isSingle = isSingleSelectGroup(group)
+        let descLower = groupTitle.lowercased()
+
+        let subtitleText: String = {
+            if descLower.contains("cheese") || descLower.contains("meat") || descLower.contains("veggie") {
+                return minReq > 0 ? "· Required" : "· Free unlimited"
+            } else if descLower.contains("finish") {
+                return "· Added after bake"
+            } else if minReq > 0 && isSingle {
+                return "· Required"
+            } else if minReq > 0, let maxAllowed {
+                return "· Choose \(minReq)-\(maxAllowed)"
+            } else if let maxAllowed, maxAllowed > 1 {
+                return "· Up to \(maxAllowed)"
+            } else if minReq > 0 {
+                return "· Required (min \(minReq))"
+            }
+            return "· Optional"
+        }()
+
+        // Only Size, Crust, and Salad Greens render as compact text cards (matching the static UI);
+        // Sauces, Cheeses, Meats, Veggies, Finishes, Dressings all render as 3-column ingredientBoxCard grids.
+        let isSizeOrCrustCardGroup = descLower.contains("size")
+            || descLower.contains("crust")
+            || (isSalad && descLower.contains("green"))
+
+        let isIngredientGrid = !isSizeOrCrustCardGroup
+        let showAmountSelectors = isIngredientGrid && !(
+            descLower.contains("amount") || descLower.contains("portion") || descLower.contains("half")
+        )
+
+        let indexedOptions = Array(options.enumerated())
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(groupTitle.uppercased())
+                    .font(.oswaldLight(size: 20))
+                    .tracking(0.8)
+                    .foregroundColor(Color("app_black"))
+                    .lineLimit(2)
+
+                Text(subtitleText)
+                    .font(.barlowRegular(size: 13))
+                    .foregroundColor(minReq > 0 && selectedIds.count < minReq ? Color("Button_red") : Color("text_gary"))
+                    .lineLimit(1)
+
+                Spacer()
+            }
+
+            if let explanation = group.explanationText?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !explanation.isEmpty {
+                Text(explanation)
+                    .font(.barlowRegular(size: 12.5))
+                    .foregroundColor(Color("text_gary"))
+            }
+
+            if isSizeOrCrustCardGroup {
+                if options.count <= 3 && !isSalad {
+                    HStack(spacing: 8) {
+                        ForEach(indexedOptions, id: \.offset) { optIdx, option in
+                            let optId = effectiveOptionId(for: option, groupId: groupId, index: optIdx)
+                            let isSelected = selectedIds.contains(optId)
+                            apiCompactOptionCard(
+                                option: option,
+                                hideCost: group.hideChoiceCost == true,
+                                isSelected: isSelected,
+                                onTap: {
+                                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                                        toggleOption(optId, in: group, groupId: groupId)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                } else {
+                    let colCount = options.count == 3 && !isSalad ? 3 : 2
+                    let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: colCount)
+                    LazyVGrid(columns: columns, spacing: 10) {
+                        ForEach(indexedOptions, id: \.offset) { optIdx, option in
+                            let optId = effectiveOptionId(for: option, groupId: groupId, index: optIdx)
+                            let isSelected = selectedIds.contains(optId)
+                            apiCompactOptionCard(
+                                option: option,
+                                hideCost: group.hideChoiceCost == true,
+                                isSelected: isSelected,
+                                onTap: {
+                                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                                        toggleOption(optId, in: group, groupId: groupId)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            } else {
+                let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
+                let baseImgPath = menuViewModel.productModifiers?.imagePath
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(indexedOptions, id: \.offset) { optIdx, option in
+                        let optId = effectiveOptionId(for: option, groupId: groupId, index: optIdx)
+                        let isSelected = selectedIds.contains(optId)
+                        let optName = option.name ?? ""
+                        let optURL = MenuViewModel.resolveOptionImageURL(option: option, baseImagePath: baseImgPath)
+                        let priceSubtitle = optionPriceSubtitle(for: option, hideCost: group.hideChoiceCost == true)
+                        let isNoChoice = optName.lowercased().contains("no sauce") || optName.lowercased().contains("no dressing")
+
+                        ingredientBoxCard(
+                            title: optName,
+                            subtitle: priceSubtitle,
+                            isSelected: isSelected,
+                            imageURL: optURL,
+                            isNoSauce: isNoChoice,
+                            onTap: {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                                    toggleOption(optId, in: group, groupId: groupId)
+                                }
+                            }
+                        )
+                    }
+                }
+
+                // Light | Regular | Extra amount rows directly below the 3-column grid (matching static UI)
+                if showAmountSelectors {
+                    let selectedOptionsForAmounts = indexedOptions.compactMap { optIdx, option -> (id: Int64, name: String)? in
+                        let optId = effectiveOptionId(for: option, groupId: groupId, index: optIdx)
+                        guard selectedIds.contains(optId) else { return nil }
+                        let optName = option.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        let lower = optName.lowercased()
+                        guard !optName.isEmpty, !lower.contains("no sauce"), !lower.contains("no dressing") else {
+                            return nil
+                        }
+                        let rowTitle = descLower.contains("sauce") && !descLower.contains("finish")
+                            ? "\(optName) amount"
+                            : optName
+                        return (optId, rowTitle)
+                    }
+
+                    if !selectedOptionsForAmounts.isEmpty {
+                        VStack(spacing: 8) {
+                            ForEach(selectedOptionsForAmounts, id: \.id) { entry in
+                                amountSelectorView(
+                                    title: entry.name,
+                                    amount: Binding(
+                                        get: { apiOptionAmounts[entry.id] ?? .regular },
+                                        set: { apiOptionAmounts[entry.id] = $0 }
+                                    )
+                                )
+                            }
+                        }
+                        .padding(.top, 4)
+                    }
+                }
+            }
+
+            Divider()
+                .background(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0))
+                .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func apiCompactOptionCard(
+        option: ModifierOption,
+        hideCost: Bool,
+        isSelected: Bool,
+        onTap: @escaping () -> Void
+    ) -> some View {
+        let name = option.name ?? ""
+        let priceText = optionPriceSubtitle(for: option, hideCost: hideCost)
+        let calText = MenuViewModel.optionCaloriesText(for: option)
+
+        return Button(action: onTap) {
+            VStack(spacing: 4) {
+                Text(name)
+                    .font(.oswaldMedium(size: 15))
+                    .foregroundColor(Color("app_black"))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+
+                Text(priceText)
+                    .font(.barlowSemiBold(size: 12))
+                    .foregroundColor((option.cost ?? 0) > 0 && !hideCost ? Color("Button_red") : Color("text_gary"))
+                    .lineLimit(1)
+
+                if !calText.isEmpty {
+                    Text(calText)
+                        .font(.barlowRegular(size: 11))
+                        .foregroundColor(Color("text_gary"))
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 68)
+            .padding(.vertical, 10)
+            .padding(.horizontal, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(isSelected ? Color(red: 0xFD / 255.0, green: 0xF2 / 255.0, blue: 0xF4 / 255.0) : Color.white)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(isSelected ? Color("Button_red") : Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: isSelected ? 1.6 : 1.2)
+            )
+            .shadow(color: Color.black.opacity(0.02), radius: 3, x: 0, y: 1)
+        }
+        .buttonStyle(PlainButtonStyle())
+    }
+
+    private func optionPriceSubtitle(for option: ModifierOption, hideCost: Bool) -> String {
+        if !hideCost, let cost = option.cost, cost != 0 {
+            if cost > 0 {
+                return String(format: "+$%.2f", cost)
+            } else {
+                return String(format: "-$%.2f", abs(cost))
+            }
+        }
+        let calText = MenuViewModel.optionCaloriesText(for: option)
+        return calText.isEmpty ? "Included" : calText
+    }
+
     // MARK: - Pizza Customization Content
     
     private var pizzaCustomizationContent: some View {
@@ -1566,53 +1708,26 @@ struct MenuCustomizationView: View {
             // 2. Title & Badge Section
             titleBadgeSection
             
-            // 3. Size Selection Section
-            sizeSection
+            apiModifierContentSections
             
-            // 4. Crust Selection Section
-            crustSection
-            
-            // 5. Recipe Style Section (Only shown when showRecipeStyle is true)
-            if showRecipeStyle {
-                recipeStyleSection
-            }
-            
-            // 6. Sauce Selection Section (2-Column Grid + Shared Controls)
-            sauceSection
-            
-            // 7. Toppings Sections (Cheeses, Meats, Veggies, Finishes)
-            ForEach(ToppingCategory.allCases) { category in
-                categorySection(category)
-            }
-            
-            // 8. Nutrition Facts Table Card
+            // Nutrition Facts Table Card
             nutritionSummaryCard
         }
     }
     
-    // MARK: - Salad Customization Content (Matching Snapshot)
+    // MARK: - Salad Customization Content
     
     private var saladCustomizationContent: some View {
         VStack(alignment: .leading, spacing: 22) {
             // 1. Salad Hero Visual Card + Size Pill
             saladHeroCard
             
-            // 2. Title, Badges & Description Section
+            // 2. Title & Description Section
             saladTitleSection
             
-            // 3. Size Selection (MINI, MOD, MEGA)
-            saladSizeSection
+            apiModifierContentSections
             
-            // 4. Greens Selection (Romaine, Mixed greens, Arugula)
-            saladGreensSection
-            
-            // 5. Dressing Selection (Caesar, Balsamic vinaigrette, etc.)
-            saladDressingSection
-            
-            // 6. Toppings Flow Pills (Tomatoes, Cucumbers, Oregano, Grilled chicken, etc.)
-            saladToppingsSection
-            
-            // 7. Nutrition Info Card & Shared Kitchen Disclaimer
+            // Nutrition Info Card & Shared Kitchen Disclaimer
             saladNutritionSection
         }
     }
@@ -1627,51 +1742,61 @@ struct MenuCustomizationView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 235)
                 
-                if let uiImg = UIImage(named: pizzaImageName) {
-                    Image(uiImage: uiImg)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 205, height: 205)
-                        .clipShape(Circle())
-                        .shadow(color: Color.black.opacity(0.12), radius: 8, x: 0, y: 4)
-                } else if let fallback = UIImage(named: "salad") {
-                    Image(uiImage: fallback)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 205, height: 205)
-                        .clipShape(Circle())
-                        .shadow(color: Color.black.opacity(0.12), radius: 8, x: 0, y: 4)
+                if let imageURL = resolvedProductImageURL {
+                    AsyncImage(url: imageURL) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image
+                                .resizable()
+                                .scaledToFill()
+                        default:
+                            Circle()
+                                .fill(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0))
+                                .overlay(
+                                    Image(systemName: "photo")
+                                        .font(.system(size: 28))
+                                        .foregroundColor(Color("text_gary"))
+                                )
+                        }
+                    }
+                    .frame(width: 205, height: 205)
+                    .clipShape(Circle())
+                    .shadow(color: Color.black.opacity(0.12), radius: 8, x: 0, y: 4)
                 } else {
-                    Image("PizzaOn")
-                        .resizable()
-                        .scaledToFill()
+                    Circle()
+                        .fill(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0))
+                        .overlay(
+                            Image(systemName: "photo")
+                                .font(.system(size: 28))
+                                .foregroundColor(Color("text_gary"))
+                        )
                         .frame(width: 205, height: 205)
-                        .clipShape(Circle())
-                        .shadow(color: Color.black.opacity(0.12), radius: 8, x: 0, y: 4)
                 }
             }
             .frame(maxWidth: .infinity)
             
-            // Pill badge below image e.g. "MEGA size"
-            Text(selectedSaladSize.badgeTitle)
-                .font(.oswaldMedium(size: 12))
-                .tracking(0.6)
-                .foregroundColor(Color("app_black"))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 5)
-                .background(
-                    Capsule()
-                        .stroke(Color.gray.opacity(0.3), lineWidth: 1)
-                        .background(Capsule().fill(Color.white))
-                )
+            // Pill badge below image from selected API Size option
+            if let sizeTitle = selectedSizeOptionTitle, !sizeTitle.isEmpty {
+                Text(sizeTitle)
+                    .font(.oswaldMedium(size: 12))
+                    .tracking(0.6)
+                    .foregroundColor(Color("app_black"))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule()
+                            .stroke(Color.gray.opacity(0.3), lineWidth: 1)
+                            .background(Capsule().fill(Color.white))
+                    )
+            }
         }
     }
     
-    // MARK: - Salad 2. Title, Badges & Description Section
+    // MARK: - Salad 2. Title & Description Section
     
     private var saladTitleSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("SALADS")
+            Text(pizzaCategory.isEmpty ? "SALADS" : pizzaCategory.uppercased())
                 .font(.barlowBold(size: 12))
                 .tracking(1.0)
                 .foregroundColor(Color("Button_red"))
@@ -1680,34 +1805,20 @@ struct MenuCustomizationView: View {
                 .font(.oswaldBold(size: 28))
                 .foregroundColor(Color("app_black"))
             
-            Text(pizzaDescription)
-                .font(.barlowRegular(size: 14))
-                .foregroundColor(Color("text_gary"))
-                .fixedSize(horizontal: false, vertical: true)
-                .lineSpacing(2)
+            if !pizzaDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(pizzaDescription)
+                    .font(.barlowRegular(size: 14))
+                    .foregroundColor(Color("text_gary"))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .lineSpacing(2)
+            }
             
-            HStack(spacing: 12) {
-                HStack(spacing: 5) {
-                    Image(systemName: "smallcircle.filled.circle")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(Color(red: 0x2A / 255.0, green: 0x7E / 255.0, blue: 0x3F / 255.0))
-                    Text("Vegan")
-                        .font(.barlowBold(size: 12))
-                        .foregroundColor(Color(red: 0x2A / 255.0, green: 0x7E / 255.0, blue: 0x3F / 255.0))
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(
-                    Capsule()
-                        .stroke(Color(red: 0x2A / 255.0, green: 0x7E / 255.0, blue: 0x3F / 255.0).opacity(0.35), lineWidth: 1)
-                        .background(Capsule().fill(Color(red: 0xEE / 255.0, green: 0xF7 / 255.0, blue: 0xF0 / 255.0)))
-                )
-                
-                Text("60 cal standard")
+            if hasLoadedAPIModifiers && effectiveSaladCalories > 0 {
+                Text("\(effectiveSaladCalories) cal")
                     .font(.barlowRegular(size: 13))
                     .foregroundColor(Color("text_gary"))
+                    .padding(.top, 2)
             }
-            .padding(.top, 2)
             
             Rectangle()
                 .fill(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0))
@@ -1716,185 +1827,7 @@ struct MenuCustomizationView: View {
         }
     }
     
-    // MARK: - Salad 3. Size Selection (MINI, MOD, MEGA)
-    
-    private var saladSizeSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("SIZE")
-                .font(.oswaldMedium(size: 18))
-                .foregroundColor(Color("app_black"))
-            
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                ForEach(SaladSize.allCases) { size in
-                    let isSelected = selectedSaladSize == size
-                    Button(action: {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                            selectedSaladSize = size
-                        }
-                    }) {
-                        VStack(spacing: 4) {
-                            Text(size.rawValue)
-                                .font(.oswaldBold(size: 16))
-                                .foregroundColor(Color("app_black"))
-                            
-                            Text(size.subtitle)
-                                .font(.barlowRegular(size: 12.5))
-                                .foregroundColor(Color("text_gary"))
-                            
-                            Text(size.priceText)
-                                .font(.barlowRegular(size: 12.5))
-                                .foregroundColor(Color("text_gary"))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 78)
-                        .background(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(isSelected ? Color("Button_red") : Color.gray.opacity(0.25), lineWidth: isSelected ? 1.5 : 1)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .fill(isSelected ? Color(red: 0xFD / 255.0, green: 0xF2 / 255.0, blue: 0xF3 / 255.0) : Color.white)
-                                )
-                        )
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                }
-            }
-        }
-    }
-    
-    // MARK: - Salad 4. Greens Selection (Romaine, Mixed greens, Arugula)
-    
-    private var saladGreensSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("GREENS")
-                .font(.oswaldMedium(size: 18))
-                .foregroundColor(Color("app_black"))
-            
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                ForEach(saladGreensOptions, id: \.self) { green in
-                    let isSelected = selectedGreen == green
-                    Button(action: {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                            selectedGreen = green
-                        }
-                    }) {
-                        Text(green)
-                            .font(.barlowBold(size: 14))
-                            .foregroundColor(Color("app_black"))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 52)
-                            .background(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(isSelected ? Color("Button_red") : Color.gray.opacity(0.25), lineWidth: isSelected ? 1.5 : 1)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            .fill(isSelected ? Color(red: 0xFD / 255.0, green: 0xF2 / 255.0, blue: 0xF3 / 255.0) : Color.white)
-                                    )
-                            )
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                }
-            }
-        }
-    }
-    
-    // MARK: - Salad 5. Dressing Selection
-    
-    private var saladDressingSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("DRESSING")
-                .font(.oswaldMedium(size: 18))
-                .foregroundColor(Color("app_black"))
-            
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                ForEach(saladDressingOptions, id: \.self) { dressing in
-                    let isSelected = selectedDressing == dressing
-                    Button(action: {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                            selectedDressing = dressing
-                        }
-                    }) {
-                        Text(dressing)
-                            .font(.barlowBold(size: 13.5))
-                            .foregroundColor(Color("app_black"))
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                            .padding(.horizontal, 8)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 56)
-                            .background(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(isSelected ? Color("Button_red") : Color.gray.opacity(0.25), lineWidth: isSelected ? 1.5 : 1)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            .fill(isSelected ? Color(red: 0xFD / 255.0, green: 0xF2 / 255.0, blue: 0xF3 / 255.0) : Color.white)
-                                    )
-                            )
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                }
-            }
-        }
-    }
-    
-    // MARK: - Salad 6. Toppings Flow Pills
-    
-    private var saladToppingsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("TOPPINGS")
-                .font(.oswaldMedium(size: 18))
-                .foregroundColor(Color("app_black"))
-            
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(0..<saladToppingRows.count, id: \.self) { rowIndex in
-                    HStack(spacing: 8) {
-                        ForEach(saladToppingRows[rowIndex], id: \.self) { topping in
-                            saladToppingPill(topping)
-                        }
-                    }
-                }
-            }
-        }
-    }
-    
-    private func saladToppingPill(_ topping: String) -> some View {
-        let isSelected = selectedSaladToppings.contains(topping)
-        let isDarkSelected = topping == "Grilled chicken" && isSelected
-        
-        return Button(action: {
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) {
-                if selectedSaladToppings.contains(topping) {
-                    selectedSaladToppings.remove(topping)
-                } else {
-                    selectedSaladToppings.insert(topping)
-                }
-            }
-        }) {
-            HStack(spacing: 5) {
-                Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .bold))
-                Text(topping)
-                    .font(isSelected ? .barlowBold(size: 13.5) : .barlowRegular(size: 13.5))
-            }
-            .foregroundColor(Color("app_black"))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8.5)
-            .background(
-                Capsule()
-                    .stroke(
-                        isSelected ? (isDarkSelected ? Color("app_black") : Color("Button_red")) : Color.gray.opacity(0.35),
-                        lineWidth: isSelected ? 1.5 : 1.0
-                    )
-                    .background(
-                        Capsule()
-                            .fill(isSelected ? (isDarkSelected ? Color.white : Color(red: 0xFD / 255.0, green: 0xF2 / 255.0, blue: 0xF3 / 255.0)) : Color.white)
-                    )
-            )
-        }
-        .buttonStyle(PlainButtonStyle())
-    }
-    
-    // MARK: - Salad 7. Nutrition Info Card & Disclaimer
+    // MARK: - Salad Nutrition Info Card & Disclaimer
     
     private var saladNutritionSection: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1962,27 +1895,27 @@ struct MenuCustomizationView: View {
                         .background(Capsule().fill(Color.white))
                 )
                 
-                // ADD TO CART · $14.99 Button
+                // ADD TO CART · $ Button
+                let canSubmitSalad = resolvedProductId != nil && !menuViewModel.isModifierLoading && menuViewModel.modifierErrorMessage == nil && missingMandatoryGroups.isEmpty
                 Button(action: {
-                    let toppingsSummary = selectedSaladToppings.isEmpty ? "" : " · " + selectedSaladToppings.sorted().joined(separator: ", ")
-                    let detailsText = "\(selectedSaladSize.rawValue) size · \(selectedGreen) · \(selectedDressing)" + toppingsSummary
+                    let detailsText = apiSelectedDetailsSummary.isEmpty ? "Standard build" : apiSelectedDetailsSummary
                     
                     CartManager.shared.addItem(
                         title: pizzaTitle,
-                        price: singleSaladPrice,
+                        price: effectiveSingleSaladPrice,
                         quantity: quantity,
                         details: detailsText,
-                        calories: saladCalories,
+                        calories: effectiveSaladCalories,
                         imageName: pizzaImageName
                     )
                     
-                    onAddToCart?(quantity, finalSaladTotalPrice, saladCalories)
+                    onAddToCart?(quantity, effectiveFinalSaladTotalPrice, effectiveSaladCalories)
                     showAddedToast = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                         dismiss()
                     }
                 }) {
-                    Text("ADD TO CART · $\(String(format: "%.2f", finalSaladTotalPrice))")
+                    Text("ADD TO CART · $\(String(format: "%.2f", effectiveFinalSaladTotalPrice))")
                         .font(.oswaldMedium(size: 15))
                         .tracking(0.8)
                         .foregroundColor(.white)
@@ -1990,10 +1923,11 @@ struct MenuCustomizationView: View {
                         .frame(height: 50)
                         .background(
                             Capsule()
-                                .fill(Color("Button_red"))
-                                .shadow(color: Color("Button_red").opacity(0.35), radius: 6, x: 0, y: 3)
+                                .fill(canSubmitSalad ? Color("Button_red") : Color.gray.opacity(0.45))
+                                .shadow(color: canSubmitSalad ? Color("Button_red").opacity(0.35) : .clear, radius: 6, x: 0, y: 3)
                         )
                 }
+                .disabled(!canSubmitSalad)
                 .buttonStyle(PlainButtonStyle())
             }
         }

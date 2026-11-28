@@ -16,7 +16,8 @@ final class MenuViewModel: ObservableObject {
     @Published var modifierErrorMessage: String?
     @Published var modifierProductID: String?
     
-    
+    private var latestModifierRequestID: UUID?
+    private var inFlightModifierKey: String?
     
     // MARK: - Basket Properties
 
@@ -32,8 +33,6 @@ final class MenuViewModel: ObservableObject {
         deliveryMode: RestaurantDeliveryMode
     ) async {
 
-        guard !isModifierLoading else { return }
-
         let trimmedId = productId.trimmingCharacters(
             in: .whitespacesAndNewlines
         )
@@ -43,11 +42,26 @@ final class MenuViewModel: ObservableObject {
             return
         }
 
+        let requestKey = "\(trimmedId)_\(deliveryMode.rawValue)"
+        if isModifierLoading && inFlightModifierKey == requestKey {
+            return
+        }
+
+        if modifierProductID != trimmedId {
+            productModifiers = nil
+        }
+
+        let requestID = UUID()
+        latestModifierRequestID = requestID
+        inFlightModifierKey = requestKey
         isModifierLoading = true
         modifierErrorMessage = nil
 
         defer {
-            isModifierLoading = false
+            if latestModifierRequestID == requestID {
+                isModifierLoading = false
+                inFlightModifierKey = nil
+            }
         }
 
         do {
@@ -70,9 +84,9 @@ final class MenuViewModel: ObservableObject {
                     requiresAuth: false
                 )
 
-            // Ignore result if request was cancelled
+            // Ignore result if request was cancelled or superseded
 
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, latestModifierRequestID == requestID else { return }
 
             // MARK: - Store Response
 
@@ -100,6 +114,7 @@ final class MenuViewModel: ObservableObject {
             return
 
         } catch {
+            guard latestModifierRequestID == requestID else { return }
 
             if let networkError = error as? LSNetworkError {
 
@@ -224,11 +239,47 @@ final class MenuViewModel: ObservableObject {
         }
     }
 
-    
-    
-    
-    
-    
+    // MARK: - Modifier Image & Formatting Helpers
 
-    
+    static func resolveOptionImageURL(
+        option: ModifierOption,
+        baseImagePath: String?
+    ) -> URL? {
+        guard let images = option.images, !images.isEmpty else { return nil }
+        let preferred = images.first(where: { $0.isDefault == true }) ?? images.first
+
+        if let urlString = preferred?.url?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !urlString.isEmpty,
+           let directURL = URL(string: urlString),
+           directURL.scheme != nil {
+            return directURL
+        }
+
+        if let filename = preferred?.filename?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !filename.isEmpty {
+            if filename.lowercased().hasPrefix("http://") || filename.lowercased().hasPrefix("https://") {
+                return URL(string: filename)
+            }
+            if let base = baseImagePath?.trimmingCharacters(in: .whitespacesAndNewlines), !base.isEmpty {
+                let cleanBase = base.hasSuffix("/") ? String(base.dropLast()) : base
+                let cleanFile = filename.hasPrefix("/") ? String(filename.dropFirst()) : filename
+                return URL(string: "\(cleanBase)/\(cleanFile)")
+            }
+        }
+        return nil
+    }
+
+    static func optionCaloriesText(for option: ModifierOption) -> String {
+        let base = option.baseCalories?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let max = option.maxCalories?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let sep = option.caloriesSeparator?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !base.isEmpty && !max.isEmpty && base != max {
+            return "\(base)\(sep?.isEmpty == false ? sep! : "-")\(max) cal"
+        } else if !base.isEmpty {
+            return "\(base) cal"
+        } else if !max.isEmpty {
+            return "\(max) cal"
+        }
+        return ""
+    }
 }
