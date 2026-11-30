@@ -181,6 +181,11 @@ struct HomeView: View {
                             storeName: newStoreName,
                             orderType: newOrderType
                         )
+                        await CartViewModel.shared.syncWhenSelection(
+                            storeIdString: newStoreId,
+                            storeName: newStoreName,
+                            whenText: newWhen
+                        )
                     }
                     
                     showOrderSetup = false

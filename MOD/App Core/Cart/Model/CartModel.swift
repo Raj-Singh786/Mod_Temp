@@ -125,4 +125,46 @@ struct UpdateProductInBasketRequest: Encodable {
     }
 }
 
+// MARK: - Set Time Wanted Request
+
+struct SetBasketTimeWantedRequest: Encodable, Equatable {
+
+    let isManualFire: Bool
+    var year: Int?
+    var month: Int?
+    var day: Int?
+    var hour: Int?
+    var minute: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case isManualFire = "ismanualfire"
+        case year
+        case month
+        case day
+        case hour
+        case minute
+    }
+
+    static func scheduled(
+        year: Int,
+        month: Int,
+        day: Int,
+        hour: Int,
+        minute: Int
+    ) -> SetBasketTimeWantedRequest {
+        SetBasketTimeWantedRequest(
+            isManualFire: false,
+            year: year,
+            month: month,
+            day: day,
+            hour: hour,
+            minute: minute
+        )
+    }
+
+    static var manualFire: SetBasketTimeWantedRequest {
+        SetBasketTimeWantedRequest(isManualFire: true)
+    }
+}
+
 

@@ -54,6 +54,10 @@ struct LSAPIEndpoints {
     }
     
     
+    
+    static func getRestaurantOperatingHours(restaurantId: Int64) -> String {
+        return "restaurants/\(restaurantId)/calendars"
+    }
 
     static func createBasket() -> String {
         return "baskets/create"
@@ -66,9 +70,7 @@ struct LSAPIEndpoints {
     
     
 
-    static func getRestaurantOperatingHours(restaurantId: Int64) -> String {
-        return "restaurants/\(restaurantId)/calendars"
-    }
+   
     
     
      static func retrieveBasket(basketId: String) -> String {
@@ -81,6 +83,10 @@ struct LSAPIEndpoints {
 
     static func removeProductFromBasket(basketId: String, basketProductId: Int64) -> String {
         return "baskets/\(basketId)/products/\(basketProductId)"
+    }
+
+    static func timeWanted(basketId: String) -> String {
+        return "baskets/\(basketId)/timewanted"
     }
     
     

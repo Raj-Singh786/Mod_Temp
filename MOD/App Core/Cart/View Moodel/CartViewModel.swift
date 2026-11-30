@@ -33,6 +33,13 @@ final class CartViewModel: ObservableObject {
     @Published var removingBasketProductIds: Set<Int64> = []
     @Published var removeProductErrorMessage: String?
 
+    @Published var isUpdatingTimeWanted = false
+    @Published var timeWantedErrorMessage: String?
+    @Published var timeWantedResetNotice: String?
+
+    @Published var pendingTimeWantedRequest: SetBasketTimeWantedRequest?
+    @Published var pendingTimeWantedVendorId: Int64?
+
     var isUpdatingProductInBasket: Bool {
         !updatingBasketProductIds.isEmpty
     }
@@ -56,6 +63,11 @@ final class CartViewModel: ObservableObject {
         updatingBasketProductIds.removeAll()
         removeProductErrorMessage = nil
         removingBasketProductIds.removeAll()
+        isUpdatingTimeWanted = false
+        timeWantedErrorMessage = nil
+        timeWantedResetNotice = nil
+        pendingTimeWantedRequest = nil
+        pendingTimeWantedVendorId = nil
     }
 
 
@@ -343,6 +355,265 @@ final class CartViewModel: ObservableObject {
         } catch {
             removeProductErrorMessage = error.localizedDescription
             LSLogger.error("Remove Basket Product API Error: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Set / Reset Time Wanted API
+
+    func setTimeWanted(
+        basketId: String,
+        request: SetBasketTimeWantedRequest
+    ) async {
+        guard !isUpdatingTimeWanted else { return }
+
+        let trimmedBasketId = basketId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedBasketId.isEmpty else {
+            timeWantedErrorMessage = "Invalid basket ID."
+            return
+        }
+
+        isUpdatingTimeWanted = true
+        timeWantedErrorMessage = nil
+        timeWantedResetNotice = nil
+
+        defer {
+            isUpdatingTimeWanted = false
+        }
+
+        do {
+            let response: CreateBasketResponse =
+                try await LSNetworkManager.shared.put(
+                    LSAPIEndpoints.timeWanted(basketId: trimmedBasketId),
+                    body: request,
+                    parameters: nil,
+                    apiType: .olo
+                )
+
+            guard !Task.isCancelled else { return }
+
+            createdBasket = response
+            timeWantedErrorMessage = nil
+            pendingTimeWantedRequest = nil
+            pendingTimeWantedVendorId = nil
+
+            let returnedTime = response.timewanted?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !request.isManualFire && returnedTime.isEmpty {
+                timeWantedResetNotice = "Your selected time is no longer available due to preparation time. Time mode was switched to ASAP."
+            }
+
+            LSLogger.info(
+                """
+                Basket Time Wanted Updated:
+                Basket ID: \(response.id ?? "N/A")
+                Time Mode: \(response.timemode ?? "N/A")
+                Time Wanted: \(response.timewanted ?? "ASAP")
+                """
+            )
+        } catch is CancellationError {
+            return
+        } catch let error as LSNetworkError {
+            timeWantedErrorMessage = error.customerDisplayMessage
+            LSLogger.error(
+                "Set Time Wanted API Error: status=\(error.statusCode.map(String.init) ?? "n/a"), OLO num=\(error.oloErrorNumber.map(String.init) ?? "none")"
+            )
+        } catch is URLError {
+            timeWantedErrorMessage = "Please check your internet connection."
+            LSLogger.error("Set Time Wanted API Error: offline")
+        } catch {
+            timeWantedErrorMessage = error.localizedDescription
+            LSLogger.error("Set Time Wanted API Error: \(error.localizedDescription)")
+        }
+    }
+
+    func setTimeModeToASAP(basketId: String) async {
+        guard !isUpdatingTimeWanted else { return }
+
+        let trimmedBasketId = basketId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedBasketId.isEmpty else {
+            timeWantedErrorMessage = "Invalid basket ID."
+            return
+        }
+
+        isUpdatingTimeWanted = true
+        timeWantedErrorMessage = nil
+        timeWantedResetNotice = nil
+
+        defer {
+            isUpdatingTimeWanted = false
+        }
+
+        do {
+            let response: CreateBasketResponse =
+                try await LSNetworkManager.shared.delete(
+                    LSAPIEndpoints.timeWanted(basketId: trimmedBasketId),
+                    parameters: nil,
+                    apiType: .olo
+                )
+
+            guard !Task.isCancelled else { return }
+
+            createdBasket = response
+            timeWantedErrorMessage = nil
+            pendingTimeWantedRequest = nil
+            pendingTimeWantedVendorId = nil
+
+            LSLogger.info(
+                """
+                Basket Time Mode Reset to ASAP:
+                Basket ID: \(response.id ?? "N/A")
+                Time Mode: \(response.timemode ?? "asap")
+                """
+            )
+        } catch is CancellationError {
+            return
+        } catch let error as LSNetworkError {
+            timeWantedErrorMessage = error.customerDisplayMessage
+            LSLogger.error(
+                "Delete Time Wanted API Error: status=\(error.statusCode.map(String.init) ?? "n/a"), OLO num=\(error.oloErrorNumber.map(String.init) ?? "none")"
+            )
+        } catch is URLError {
+            timeWantedErrorMessage = "Please check your internet connection."
+            LSLogger.error("Delete Time Wanted API Error: offline")
+        } catch {
+            timeWantedErrorMessage = error.localizedDescription
+            LSLogger.error("Delete Time Wanted API Error: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Schedule Conversion & Sync Helpers
+
+    static func buildScheduledTimeWantedRequest(
+        dayTitle: String,
+        timeString: String,
+        timeZone: TimeZone,
+        referenceDate: Date = Date()
+    ) -> SetBasketTimeWantedRequest? {
+        let trimmedTime = timeString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTime.isEmpty else { return nil }
+
+        let timeFormatter = DateFormatter()
+        timeFormatter.locale = Locale(identifier: "en_US_POSIX")
+        timeFormatter.calendar = Calendar(identifier: .gregorian)
+        timeFormatter.timeZone = timeZone
+        timeFormatter.dateFormat = "h:mm a"
+
+        guard let parsedTime = timeFormatter.date(from: trimmedTime) else { return nil }
+
+        let targetDayDate = AppTimeManager.shared.dateForScheduleDayTitle(
+            dayTitle,
+            referenceDate: referenceDate,
+            in: timeZone
+        )
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+
+        let dateComponents = calendar.dateComponents([.year, .month, .day], from: targetDayDate)
+        let timeComponents = calendar.dateComponents([.hour, .minute], from: parsedTime)
+
+        guard let year = dateComponents.year,
+              let month = dateComponents.month,
+              let day = dateComponents.day,
+              let hour = timeComponents.hour,
+              let minute = timeComponents.minute else {
+            return nil
+        }
+
+        return .scheduled(year: year, month: month, day: day, hour: hour, minute: minute)
+    }
+
+    static func orderSetupWhenText(
+        for basket: CreateBasketResponse?,
+        storeTimeZone: TimeZone,
+        referenceDate: Date = Date()
+    ) -> String {
+        guard let basket else { return "ASAP · ~15 min" }
+
+        if let rawTimeWanted = basket.timewanted?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawTimeWanted.isEmpty,
+           let parsedDate = AppTimeManager.shared.parseCalendarDateTime(rawTimeWanted, in: storeTimeZone) {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = storeTimeZone
+
+            let dayTitle: String
+            if calendar.isDate(parsedDate, inSameDayAs: referenceDate) {
+                dayTitle = "Today"
+            } else if let tomorrow = calendar.date(byAdding: .day, value: 1, to: referenceDate),
+                      calendar.isDate(parsedDate, inSameDayAs: tomorrow) {
+                dayTitle = "Tomorrow"
+            } else {
+                let dayFormatter = DateFormatter()
+                dayFormatter.calendar = calendar
+                dayFormatter.timeZone = storeTimeZone
+                dayFormatter.locale = Locale(identifier: "en_US")
+                dayFormatter.dateFormat = "EEE M/d"
+                dayTitle = dayFormatter.string(from: parsedDate)
+            }
+
+            let timeFormatter = DateFormatter()
+            timeFormatter.calendar = calendar
+            timeFormatter.timeZone = storeTimeZone
+            timeFormatter.locale = Locale(identifier: "en_US")
+            timeFormatter.dateFormat = "h:mm a"
+
+            return "\(dayTitle) · \(timeFormatter.string(from: parsedDate))"
+        }
+
+        if let mins = basket.leadtimeestimateminutes, mins > 0 {
+            return "ASAP · ~\(mins) min"
+        }
+        return "ASAP · ~15 min"
+    }
+
+    func syncWhenSelection(
+        storeIdString: String,
+        storeName: String,
+        whenText: String
+    ) async {
+        let trimmedStoreId = storeIdString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let vendorId = Int64(trimmedStoreId), vendorId > 0 else { return }
+
+        let matchedTZId = HomeViewModel.shared.nearbyResturants
+            .first(where: { Int64($0.id ?? 0) == vendorId })?.timezone
+        let storeTimeZone = AppTimeManager.shared.resolveTimeZone(
+            identifier: matchedTZId,
+            storeName: storeName
+        )
+
+        let existingBasketId: String? = {
+            if let currentId = createdBasket?.id?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !currentId.isEmpty,
+               createdBasket?.vendorid == vendorId {
+                return currentId
+            }
+            return SavedBasketStore.shared.validBasketId(for: vendorId)
+        }()
+
+        let lowerWhen = whenText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lowerWhen.hasPrefix("asap") {
+            pendingTimeWantedRequest = nil
+            pendingTimeWantedVendorId = nil
+            if let existingBasketId {
+                await setTimeModeToASAP(basketId: existingBasketId)
+            }
+            return
+        }
+
+        let parts = whenText.components(separatedBy: "·").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard parts.count >= 2,
+              let scheduledRequest = Self.buildScheduledTimeWantedRequest(
+                dayTitle: parts[0],
+                timeString: parts[1],
+                timeZone: storeTimeZone
+              ) else {
+            return
+        }
+
+        if let existingBasketId {
+            await setTimeWanted(basketId: existingBasketId, request: scheduledRequest)
+        } else {
+            pendingTimeWantedRequest = scheduledRequest
+            pendingTimeWantedVendorId = vendorId
         }
     }
     

@@ -1357,7 +1357,9 @@ struct MenuCustomizationView: View {
         if let basketProductId = editingBasketProductId {
             return cartViewModel.updatingBasketProductIds.contains(basketProductId)
         }
-        return menuViewModel.isCreatingBasket || cartViewModel.isAddingProductToBasket
+        return menuViewModel.isCreatingBasket
+            || cartViewModel.isAddingProductToBasket
+            || cartViewModel.isUpdatingTimeWanted
     }
 
     private var canSubmitCurrentItem: Bool {
@@ -1486,6 +1488,7 @@ struct MenuCustomizationView: View {
             }
 
             let basketId: String
+            var didCreateNewBasket = false
             if let existingBasketId = SavedBasketStore.shared.validBasketId(for: vendorId) {
                 basketId = existingBasketId
             } else {
@@ -1505,6 +1508,13 @@ struct MenuCustomizationView: View {
 
                 SavedBasketStore.shared.saveBasket(id: createdId, vendorId: vendorId)
                 basketId = createdId
+                didCreateNewBasket = true
+            }
+
+            if didCreateNewBasket,
+               cartViewModel.pendingTimeWantedVendorId == vendorId,
+               let pendingTimeRequest = cartViewModel.pendingTimeWantedRequest {
+                await cartViewModel.setTimeWanted(basketId: basketId, request: pendingTimeRequest)
             }
 
             // 2. Build AddProductToBasketRequest
@@ -1515,6 +1525,8 @@ struct MenuCustomizationView: View {
                 specialInstructions: instructionsValue
             )
 
+            let hadScheduledTime = !(cartViewModel.createdBasket?.timewanted?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+
             // 3. Add product to basket
             await cartViewModel.addProductToBasket(basketId: basketId, request: request)
 
@@ -1523,6 +1535,11 @@ struct MenuCustomizationView: View {
                 basketAlertMessage = errorMsg
                 showBasketErrorAlert = true
                 return
+            }
+
+            if hadScheduledTime,
+               (cartViewModel.createdBasket?.timewanted?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+                cartViewModel.timeWantedResetNotice = "Preparation time exceeded your scheduled slot, so time mode reverted to ASAP."
             }
 
             CartManager.shared.addItem(

@@ -93,6 +93,15 @@ struct CartView: View {
         return selectedStoreName
     }
 
+    private var resolvedStoreTimeZone: TimeZone {
+        let vendorId = activeBasket?.vendorid
+        let matchedTZId = homeViewModel.nearbyResturants.first(where: { Int64($0.id ?? 0) == vendorId })?.timezone
+        return AppTimeManager.shared.resolveTimeZone(
+            identifier: matchedTZId,
+            storeName: resolvedFullStoreName
+        )
+    }
+
     private var resolvedWhenText: String {
         if let basket = activeBasket {
             if let timeWanted = basket.timewanted?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -450,19 +459,56 @@ struct CartView: View {
             )
         }
         .sheet(isPresented: $showStoreFulfillmentSheet) {
+            let activeVendorId = activeBasket?.vendorid
+            let activeVendorIdString = activeVendorId.map(String.init)
+                ?? homeViewModel.selectedRestaurantId.map(String.init)
+            let initialSetupWhenText = activeBasket != nil
+                ? CartViewModel.orderSetupWhenText(for: activeBasket, storeTimeZone: resolvedStoreTimeZone)
+                : selectedWhenText
+
             StoreLocationView(
                 initialOrderType: resolvedOrderType,
+                currentStoreId: activeVendorIdString,
                 currentStoreName: resolvedFullStoreName,
                 currentDeliveryAddress: deliveryAddress,
                 currentPickupOption: selectedPickupOption,
-                currentWhenText: resolvedWhenText,
-                onDone: { newOrderType, newStoreName, newPickupOption, newAddress, newWhen in
+                currentWhenText: initialSetupWhenText,
+                storesList: homeViewModel.orderStoreItems(userLocation: LSLocationManager.shared.location),
+                isLoadingStores: homeViewModel.isLoading,
+                onDoneWithStore: { newOrderType, newStoreId, newStoreName, newPickupOption, newAddress, newWhen in
                     selectedOrderType = newOrderType
                     selectedStoreName = newStoreName
                     selectedPickupOption = newPickupOption
                     deliveryAddress = newAddress
                     selectedWhenText = newWhen
                     showStoreFulfillmentSheet = false
+
+                    let newVendorId = Int64(newStoreId.trimmingCharacters(in: .whitespacesAndNewlines))
+                    let storeChanged = (activeVendorId != nil && newVendorId != activeVendorId)
+                    if storeChanged {
+                        cartViewModel.clearSavedBasket()
+                        CartManager.shared.clearCart()
+                    }
+
+                    Task {
+                        await homeViewModel.selectStore(
+                            idString: newStoreId,
+                            storeName: newStoreName,
+                            orderType: newOrderType
+                        )
+                        await cartViewModel.syncWhenSelection(
+                            storeIdString: newStoreId,
+                            storeName: newStoreName,
+                            whenText: newWhen
+                        )
+                        if let errorMsg = cartViewModel.timeWantedErrorMessage {
+                            updateErrorAlertMessage = errorMsg
+                            showUpdateErrorAlert = true
+                        } else if let notice = cartViewModel.timeWantedResetNotice {
+                            updateErrorAlertMessage = notice
+                            showUpdateErrorAlert = true
+                        }
+                    }
                 }
             )
         }
@@ -1000,15 +1046,20 @@ struct CartView: View {
                 
                 Spacer()
                 
-                Button(action: {
-                    showStoreFulfillmentSheet = true
-                }) {
-                    Text("Change")
-                        .font(.barlowBold(size: 13))
-                        .foregroundColor(Color("Button_red"))
-                        .underline()
+                if cartViewModel.isUpdatingTimeWanted {
+                    ProgressView()
+                        .scaleEffect(0.8)
+                } else {
+                    Button(action: {
+                        showStoreFulfillmentSheet = true
+                    }) {
+                        Text("Change")
+                            .font(.barlowBold(size: 13))
+                            .foregroundColor(Color("Button_red"))
+                            .underline()
+                    }
+                    .buttonStyle(PlainButtonStyle())
                 }
-                .buttonStyle(PlainButtonStyle())
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -1016,6 +1067,31 @@ struct CartView: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(Color(red: 0xFA / 255.0, green: 0xF7 / 255.0, blue: 0xF2 / 255.0))
             )
+
+            if let notice = cartViewModel.timeWantedResetNotice, !notice.isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "clock.badge.exclamationmark")
+                        .font(.system(size: 13))
+                        .foregroundColor(Color("Button_red"))
+                        .padding(.top, 2)
+                    Text(notice)
+                        .font(.barlowRegular(size: 12))
+                        .foregroundColor(Color("app_black"))
+                    Spacer()
+                    Button("Dismiss") {
+                        cartViewModel.timeWantedResetNotice = nil
+                    }
+                    .font(.barlowBold(size: 12))
+                    .foregroundColor(Color("Button_red"))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(red: 0xFD / 255.0, green: 0xF2 / 255.0, blue: 0xF4 / 255.0))
+                )
+            }
 
             if let messages = activeBasket?.validationmessages, !messages.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {

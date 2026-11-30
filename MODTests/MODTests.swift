@@ -247,4 +247,56 @@ final class MODTests: XCTestCase {
 
         cartVM.clearSavedBasket()
     }
+
+    @MainActor
+    func testSetAndDeleteTimeWantedEncodingAndScheduleHelpers() throws {
+        XCTAssertEqual(
+            LSAPIEndpoints.timeWanted(basketId: "73d6f9c2-60cb-474c-bb36-9686bf1dea83"),
+            "baskets/73d6f9c2-60cb-474c-bb36-9686bf1dea83/timewanted"
+        )
+
+        // 1. Scheduled request encodes ismanualfire=false + date/time fields
+        let scheduled = SetBasketTimeWantedRequest.scheduled(
+            year: 2026,
+            month: 11,
+            day: 30,
+            hour: 18,
+            minute: 45
+        )
+        let scheduledData = try JSONEncoder().encode(scheduled)
+        let scheduledJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: scheduledData) as? [String: Any])
+        XCTAssertEqual(scheduledJSON["ismanualfire"] as? Bool, false)
+        XCTAssertEqual(scheduledJSON["year"] as? Int, 2026)
+        XCTAssertEqual(scheduledJSON["month"] as? Int, 11)
+        XCTAssertEqual(scheduledJSON["day"] as? Int, 30)
+        XCTAssertEqual(scheduledJSON["hour"] as? Int, 18)
+        XCTAssertEqual(scheduledJSON["minute"] as? Int, 45)
+
+        // 2. Manual fire omits year/month/day/hour/minute per OLO spec
+        let manual = SetBasketTimeWantedRequest.manualFire
+        let manualData = try JSONEncoder().encode(manual)
+        let manualJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: manualData) as? [String: Any])
+        XCTAssertEqual(manualJSON["ismanualfire"] as? Bool, true)
+        XCTAssertNil(manualJSON["year"])
+        XCTAssertNil(manualJSON["month"])
+        XCTAssertNil(manualJSON["day"])
+        XCTAssertNil(manualJSON["hour"])
+        XCTAssertNil(manualJSON["minute"])
+
+        // 3. Schedule title conversion in store timezone
+        let seattleTZ = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = seattleTZ
+        let refDate = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 11, day: 30, hour: 10, minute: 0)))
+
+        let built = try XCTUnwrap(
+            CartViewModel.buildScheduledTimeWantedRequest(
+                dayTitle: "Tomorrow",
+                timeString: "5:30 PM",
+                timeZone: seattleTZ,
+                referenceDate: refDate
+            )
+        )
+        XCTAssertEqual(built, .scheduled(year: 2026, month: 12, day: 1, hour: 17, minute: 30))
+    }
 }
