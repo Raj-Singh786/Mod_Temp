@@ -180,4 +180,43 @@ final class MODTests: XCTestCase {
         XCTAssertEqual(basket.products?.first?.choices?.first?.name, "Small")
         XCTAssertEqual(LSAPIEndpoints.retrieveBasket(basketId: "abc-123"), "baskets/abc-123")
     }
+
+    func testUpdateProductInBasketRequestEncodingAndEndpoint() throws {
+        let request = UpdateProductInBasketRequest(
+            productId: 65881526110298810,
+            quantity: 2,
+            options: "12394871,12093809",
+            specialInstructions: "Well done.",
+            recipient: "Ron Idaho",
+            customData: "note",
+            choiceCustomFields: [
+                BasketChoiceCustomFieldRequest(
+                    choiceId: 52018335250635460,
+                    quantity: 2,
+                    customFields: [
+                        BasketProductCustomFieldRequest(
+                            fieldId: 85234651240061580,
+                            value: "Happy Birthday!!"
+                        )
+                    ]
+                )
+            ]
+        )
+
+        let data = try JSONEncoder().encode(request)
+        let jsonObject = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        XCTAssertEqual(jsonObject["productid"] as? Int64, 65881526110298810)
+        XCTAssertEqual(jsonObject["quantity"] as? Int, 2)
+        XCTAssertEqual(jsonObject["options"] as? String, "12394871,12093809")
+        XCTAssertEqual(jsonObject["specialinstructions"] as? String, "Well done.")
+        XCTAssertEqual(jsonObject["recipient"] as? String, "Ron Idaho")
+        XCTAssertEqual(jsonObject["customdata"] as? String, "note")
+        XCTAssertNotNil(jsonObject["choicecustomfields"])
+
+        XCTAssertEqual(
+            LSAPIEndpoints.updateProductInBasket(basketId: "guid-1", basketProductId: 97670717649495040),
+            "baskets/guid-1/products/97670717649495040"
+        )
+    }
 }

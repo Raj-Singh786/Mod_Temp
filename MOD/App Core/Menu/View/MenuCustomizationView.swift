@@ -198,6 +198,13 @@ struct MenuCustomizationView: View {
     
     var productId: Int64? = nil
     var vendorId: Int64? = nil
+    var editingBasketProductId: Int64? = nil
+    var initialQuantity: Int = 1
+    var initialSelectedChoiceIds: Set<Int64> = []
+    var initialSpecialInstructions: String = ""
+    var initialRecipient: String? = nil
+    var initialCustomData: String? = nil
+    var initialChoiceCustomFields: [BasketChoiceCustomFieldRequest]? = nil
     var pizzaTitle: String = "BUILD YOUR PIZZA"
     var pizzaCategory: String = "PIZZAS"
     var pizzaDescription: String = "Build your own with 40+ toppings and 8 finishing sauces — all for one price. Supports independent half-and-half recipes."
@@ -237,6 +244,13 @@ struct MenuCustomizationView: View {
     init(
         productId: Int64? = nil,
         vendorId: Int64? = nil,
+        editingBasketProductId: Int64? = nil,
+        initialQuantity: Int = 1,
+        initialSelectedChoiceIds: Set<Int64> = [],
+        initialSpecialInstructions: String = "",
+        initialRecipient: String? = nil,
+        initialCustomData: String? = nil,
+        initialChoiceCustomFields: [BasketChoiceCustomFieldRequest]? = nil,
         pizzaTitle: String = "",
         pizzaCategory: String = "",
         pizzaDescription: String = "",
@@ -251,6 +265,13 @@ struct MenuCustomizationView: View {
     ) {
         self.productId = productId
         self.vendorId = vendorId
+        self.editingBasketProductId = editingBasketProductId
+        self.initialQuantity = max(1, initialQuantity)
+        self.initialSelectedChoiceIds = initialSelectedChoiceIds
+        self.initialSpecialInstructions = initialSpecialInstructions
+        self.initialRecipient = initialRecipient
+        self.initialCustomData = initialCustomData
+        self.initialChoiceCustomFields = initialChoiceCustomFields
         self.pizzaTitle = pizzaTitle
         self.pizzaCategory = pizzaCategory
         self.pizzaDescription = pizzaDescription
@@ -264,6 +285,8 @@ struct MenuCustomizationView: View {
         self.onCartTap = onCartTap
         
         _recipeStyle = State(initialValue: .whole)
+        _quantity = State(initialValue: max(1, initialQuantity))
+        _specialInstructions = State(initialValue: initialSpecialInstructions)
     }
     
     // MARK: - Salad Detection
@@ -433,23 +456,54 @@ struct MenuCustomizationView: View {
 
         var initialSelections: [Int64: [Int64]] = [:]
 
+        let isEditingMode = editingBasketProductId != nil
+
         func defaultOptionIds(for group: ModifierOptionGroup, groupId: Int64) -> [Int64] {
             let options = activeOptions(in: group)
             guard !options.isEmpty else { return [] }
             var chosen: [Int64] = []
-            for (optIdx, opt) in options.enumerated() where opt.isDefault == true {
-                chosen.append(effectiveOptionId(for: opt, groupId: groupId, index: optIdx))
-            }
-            let minRequired = minSelectCount(for: group)
-            if chosen.count < minRequired {
+
+            if isEditingMode {
                 for (optIdx, opt) in options.enumerated() {
-                    let optId = effectiveOptionId(for: opt, groupId: groupId, index: optIdx)
-                    if !chosen.contains(optId) {
-                        chosen.append(optId)
-                        if chosen.count >= minRequired { break }
+                    if let optApiId = opt.id, initialSelectedChoiceIds.contains(optApiId) {
+                        chosen.append(effectiveOptionId(for: opt, groupId: groupId, index: optIdx))
+                    }
+                }
+                let minRequired = minSelectCount(for: group)
+                if chosen.count < minRequired {
+                    for (optIdx, opt) in options.enumerated() where opt.isDefault == true {
+                        let optId = effectiveOptionId(for: opt, groupId: groupId, index: optIdx)
+                        if !chosen.contains(optId) {
+                            chosen.append(optId)
+                            if chosen.count >= minRequired { break }
+                        }
+                    }
+                }
+                if chosen.count < minRequired {
+                    for (optIdx, opt) in options.enumerated() {
+                        let optId = effectiveOptionId(for: opt, groupId: groupId, index: optIdx)
+                        if !chosen.contains(optId) {
+                            chosen.append(optId)
+                            if chosen.count >= minRequired { break }
+                        }
+                    }
+                }
+            } else {
+                for (optIdx, opt) in options.enumerated() where opt.isDefault == true {
+                    chosen.append(effectiveOptionId(for: opt, groupId: groupId, index: optIdx))
+                }
+                let minRequired = minSelectCount(for: group)
+                if chosen.count < minRequired {
+                    for (optIdx, opt) in options.enumerated() {
+                        let optId = effectiveOptionId(for: opt, groupId: groupId, index: optIdx)
+                        if !chosen.contains(optId) {
+                            chosen.append(optId)
+                            if chosen.count >= minRequired { break }
+                        }
                     }
                 }
             }
+
             if isSingleSelectGroup(group), chosen.count > 1, let first = chosen.first {
                 chosen = [first]
             }
@@ -764,7 +818,7 @@ struct MenuCustomizationView: View {
                 if showAddedToast {
                     VStack {
                         Spacer()
-                        Text("Added custom \(pizzaTitle) to cart!")
+                        Text(isEditingBasketProduct ? "Updated \(pizzaTitle) in cart!" : "Added custom \(pizzaTitle) to cart!")
                             .font(.barlowMedium(size: 14))
                             .foregroundColor(.white)
                             .padding(.horizontal, 20)
@@ -796,7 +850,7 @@ struct MenuCustomizationView: View {
         .onChange(of: menuViewModel.productModifiers?.optionGroups?.count ?? 0) { _ in
             initializeDefaultSelectionsIfNeeded()
         }
-        .alert("Unable to Add to Cart", isPresented: $showBasketErrorAlert) {
+        .alert(isEditingBasketProduct ? "Unable to Update Item" : "Unable to Add to Cart", isPresented: $showBasketErrorAlert) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(basketAlertMessage)
@@ -1295,8 +1349,15 @@ struct MenuCustomizationView: View {
     
     // MARK: - Fixed Bottom Checkout Bar
     
+    private var isEditingBasketProduct: Bool {
+        editingBasketProductId != nil
+    }
+
     private var isSubmittingToBasket: Bool {
-        menuViewModel.isCreatingBasket || cartViewModel.isAddingProductToBasket
+        if let basketProductId = editingBasketProductId {
+            return cartViewModel.updatingBasketProductIds.contains(basketProductId)
+        }
+        return menuViewModel.isCreatingBasket || cartViewModel.isAddingProductToBasket
     }
 
     private var canSubmitCurrentItem: Bool {
@@ -1331,7 +1392,7 @@ struct MenuCustomizationView: View {
                     HStack(spacing: 8) {
                         ProgressView()
                             .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                        Text("ADDING...")
+                        Text(isEditingBasketProduct ? "UPDATING..." : "ADDING...")
                             .font(.oswaldMedium(size: 15))
                             .tracking(0.8)
                             .foregroundColor(.white)
@@ -1380,6 +1441,44 @@ struct MenuCustomizationView: View {
         let instructionsValue: String? = trimmedInstructions.isEmpty ? nil : trimmedInstructions
 
         Task {
+            if let basketProductId = editingBasketProductId {
+                let existingBasketId = cartViewModel.createdBasket?.id?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let fallbackSavedId = SavedBasketStore.shared.validBasketId(for: vendorId)
+                guard let basketId = (existingBasketId?.isEmpty == false ? existingBasketId : fallbackSavedId) else {
+                    basketAlertMessage = "No active basket found to update."
+                    showBasketErrorAlert = true
+                    return
+                }
+
+                let updateRequest = UpdateProductInBasketRequest(
+                    productId: productId,
+                    quantity: quantity,
+                    options: optionsString,
+                    specialInstructions: instructionsValue,
+                    recipient: initialRecipient,
+                    customData: initialCustomData,
+                    choiceCustomFields: initialChoiceCustomFields
+                )
+
+                await cartViewModel.updateProductInBasket(
+                    basketId: basketId,
+                    basketProductId: basketProductId,
+                    request: updateRequest
+                )
+
+                if let errorMsg = cartViewModel.updateProductErrorMessage {
+                    basketAlertMessage = errorMsg
+                    showBasketErrorAlert = true
+                    return
+                }
+
+                didAddToCartSuccessfully = true
+                showAddedToast = true
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                dismiss()
+                return
+            }
+
             // 1. Get a basket id (reuse if same restaurant & under 6 days old; discard if restaurant changed)
             if SavedBasketStore.shared.isDifferentRestaurantSaved(for: vendorId) {
                 cartViewModel.clearSavedBasket()
@@ -1484,7 +1583,7 @@ struct MenuCustomizationView: View {
                 
                 // ADD TO CART Button
                 addToCartButton(
-                    title: "ADD TO CART — $\(String(format: "%.2f", effectiveFinalTotalPrice))",
+                    title: "\(isEditingBasketProduct ? "UPDATE CART" : "ADD TO CART") — $\(String(format: "%.2f", effectiveFinalTotalPrice))",
                     isSaladItem: false
                 )
             }
@@ -2096,7 +2195,7 @@ struct MenuCustomizationView: View {
                 
                 // ADD TO CART · $ Button
                 addToCartButton(
-                    title: "ADD TO CART · $\(String(format: "%.2f", effectiveFinalSaladTotalPrice))",
+                    title: "\(isEditingBasketProduct ? "UPDATE CART" : "ADD TO CART") · $\(String(format: "%.2f", effectiveFinalSaladTotalPrice))",
                     isSaladItem: true
                 )
             }

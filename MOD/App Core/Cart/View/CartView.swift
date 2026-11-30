@@ -29,6 +29,8 @@ struct CartView: View {
     @State private var showEditPizza: Bool = false
     @State private var itemToEdit: CartItem? = nil
     @State private var basketProductToEdit: BasketProduct? = nil
+    @State private var showUpdateErrorAlert: Bool = false
+    @State private var updateErrorAlertMessage: String = ""
     @State private var showCheckoutSuccess: Bool = false
     @State private var showStoreFulfillmentSheet: Bool = false
     @State private var showCheckoutView: Bool = false
@@ -179,6 +181,77 @@ struct CartView: View {
         }
         await cartViewModel.retrieveBasket(basketId: validId, clearIfInvalid: true)
     }
+
+    private func selectedChoiceIds(for product: BasketProduct) -> [Int64] {
+        var seen = Set<Int64>()
+        var ids: [Int64] = []
+        for choice in product.choices ?? [] {
+            guard let choiceId = choice.optionid ?? choice.id, choiceId > 0 else { continue }
+            if seen.insert(choiceId).inserted {
+                ids.append(choiceId)
+            }
+        }
+        return ids
+    }
+
+    private func customDataString(for product: BasketProduct) -> String? {
+        if case let .string(value) = product.customdata {
+            return value
+        }
+        return nil
+    }
+
+    private func choiceCustomFieldsRequests(for product: BasketProduct) -> [BasketChoiceCustomFieldRequest]? {
+        let mapped: [BasketChoiceCustomFieldRequest] = (product.choices ?? []).compactMap { choice in
+            guard let choiceId = choice.optionid ?? choice.id,
+                  let fields = choice.customfields, !fields.isEmpty else { return nil }
+            let mappedFields: [BasketProductCustomFieldRequest] = fields.compactMap { field in
+                guard let fieldId = field.fieldid, let value = field.value else { return nil }
+                return BasketProductCustomFieldRequest(fieldId: fieldId, value: value)
+            }
+            guard !mappedFields.isEmpty else { return nil }
+            return BasketChoiceCustomFieldRequest(
+                choiceId: choiceId,
+                quantity: max(1, choice.quantity ?? 1),
+                customFields: mappedFields
+            )
+        }
+        return mapped.isEmpty ? nil : mapped
+    }
+
+    private func updateBasketProductQuantity(_ product: BasketProduct, newQuantity: Int) {
+        guard newQuantity > 0,
+              let basketProductId = product.id, basketProductId > 0,
+              let menuProductId = product.productId, menuProductId > 0 else { return }
+
+        let activeId = activeBasket?.id?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let savedRecord = SavedBasketStore.shared.loadRecord()
+        let fallbackId = savedRecord.flatMap { SavedBasketStore.shared.validBasketId(for: $0.vendorId) }
+        guard let basketId = (activeId?.isEmpty == false ? activeId : fallbackId) else { return }
+
+        let optionsString = selectedChoiceIds(for: product).map(String.init).joined(separator: ",")
+        let request = UpdateProductInBasketRequest(
+            productId: menuProductId,
+            quantity: newQuantity,
+            options: optionsString,
+            specialInstructions: product.specialinstructions,
+            recipient: product.recipient,
+            customData: customDataString(for: product),
+            choiceCustomFields: choiceCustomFieldsRequests(for: product)
+        )
+
+        Task {
+            await cartViewModel.updateProductInBasket(
+                basketId: basketId,
+                basketProductId: basketProductId,
+                request: request
+            )
+            if let errorMsg = cartViewModel.updateProductErrorMessage {
+                updateErrorAlertMessage = errorMsg
+                showUpdateErrorAlert = true
+            }
+        }
+    }
     
     // MARK: - Body
     
@@ -289,6 +362,11 @@ struct CartView: View {
         .task {
             await refreshBasketFromServer()
         }
+        .alert("Unable to Update Item", isPresented: $showUpdateErrorAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(updateErrorAlertMessage)
+        }
         .fullScreenCover(isPresented: $showEditPizza) {
             if let product = basketProductToEdit {
                 let title = product.name ?? "Build Your Pizza"
@@ -299,6 +377,13 @@ struct CartView: View {
                 MenuCustomizationView(
                     productId: product.productId,
                     vendorId: activeBasket?.vendorid,
+                    editingBasketProductId: product.id,
+                    initialQuantity: max(1, product.quantity ?? 1),
+                    initialSelectedChoiceIds: Set(selectedChoiceIds(for: product)),
+                    initialSpecialInstructions: product.specialinstructions ?? "",
+                    initialRecipient: product.recipient,
+                    initialCustomData: customDataString(for: product),
+                    initialChoiceCustomFields: choiceCustomFieldsRequests(for: product),
                     pizzaTitle: title,
                     pizzaCategory: isSalad ? "SALADS" : "PIZZAS",
                     pizzaDescription: detailsText?.isEmpty == false ? (detailsText ?? "") : (isSalad ? "Customized salad recipe" : "Customized pizza recipe"),
@@ -449,6 +534,10 @@ struct CartView: View {
             .joined(separator: " · ")
         let instructions = product.specialinstructions?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let imageAsset = (product.name ?? "").uppercased().contains("SALAD") ? "salad" : "PizzaOn"
+        let basketProductId = product.id
+        let isUpdatingThisRow = basketProductId.map { cartViewModel.updatingBasketProductIds.contains($0) } ?? false
+        let canDecrement = qty > 1 && !isUpdatingThisRow && basketProductId != nil
+        let canIncrement = !isUpdatingThisRow && basketProductId != nil
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
@@ -487,20 +576,40 @@ struct CartView: View {
 
                     HStack(spacing: 10) {
                         HStack(spacing: 8) {
-                            Image(systemName: "minus")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundColor(Color("text_gary"))
-                                .frame(width: 24, height: 32)
+                            Button(action: {
+                                updateBasketProductQuantity(product, newQuantity: qty - 1)
+                            }) {
+                                Image(systemName: "minus")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(canDecrement ? Color("app_black") : Color("text_gary"))
+                                    .frame(width: 24, height: 32)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                            .disabled(!canDecrement)
 
-                            Text("\(qty)")
-                                .font(.barlowBold(size: 15))
-                                .foregroundColor(Color("app_black"))
-                                .frame(minWidth: 20, alignment: .center)
+                            if isUpdatingThisRow {
+                                ProgressView()
+                                    .scaleEffect(0.75)
+                                    .frame(minWidth: 20, alignment: .center)
+                            } else {
+                                Text("\(qty)")
+                                    .font(.barlowBold(size: 15))
+                                    .foregroundColor(Color("app_black"))
+                                    .frame(minWidth: 20, alignment: .center)
+                            }
 
-                            Image(systemName: "plus")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundColor(Color("text_gary"))
-                                .frame(width: 24, height: 32)
+                            Button(action: {
+                                updateBasketProductQuantity(product, newQuantity: qty + 1)
+                            }) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(canIncrement ? Color("app_black") : Color("text_gary"))
+                                    .frame(width: 24, height: 32)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                            .disabled(!canIncrement)
                         }
                         .padding(.horizontal, 8)
                         .background(
@@ -534,9 +643,10 @@ struct CartView: View {
                             .font(.oswaldMedium(size: 14))
                             .tracking(0.8)
                     }
-                    .foregroundColor(Color("app_black"))
+                    .foregroundColor(isUpdatingThisRow ? Color("text_gary") : Color("app_black"))
                 }
                 .buttonStyle(PlainButtonStyle())
+                .disabled(isUpdatingThisRow || basketProductId == nil)
 
                 Spacer()
             }
