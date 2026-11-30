@@ -88,6 +88,10 @@ struct LSAPIEndpoints {
     static func timeWanted(basketId: String) -> String {
         return "baskets/\(basketId)/timewanted"
     }
+
+    static func retrieveCrossSellItems(basketId: String) -> String {
+        return "baskets/\(basketId)/upsell"
+    }
     
     
 }

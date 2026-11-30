@@ -205,6 +205,8 @@ struct MenuCustomizationView: View {
     var initialRecipient: String? = nil
     var initialCustomData: String? = nil
     var initialChoiceCustomFields: [BasketChoiceCustomFieldRequest]? = nil
+    var isUpsell: Bool? = nil
+    var source: String? = nil
     var pizzaTitle: String = "BUILD YOUR PIZZA"
     var pizzaCategory: String = "PIZZAS"
     var pizzaDescription: String = "Build your own with 40+ toppings and 8 finishing sauces — all for one price. Supports independent half-and-half recipes."
@@ -251,6 +253,8 @@ struct MenuCustomizationView: View {
         initialRecipient: String? = nil,
         initialCustomData: String? = nil,
         initialChoiceCustomFields: [BasketChoiceCustomFieldRequest]? = nil,
+        isUpsell: Bool? = nil,
+        source: String? = nil,
         pizzaTitle: String = "",
         pizzaCategory: String = "",
         pizzaDescription: String = "",
@@ -272,6 +276,8 @@ struct MenuCustomizationView: View {
         self.initialRecipient = initialRecipient
         self.initialCustomData = initialCustomData
         self.initialChoiceCustomFields = initialChoiceCustomFields
+        self.isUpsell = isUpsell
+        self.source = source
         self.pizzaTitle = pizzaTitle
         self.pizzaCategory = pizzaCategory
         self.pizzaDescription = pizzaDescription
@@ -1522,7 +1528,9 @@ struct MenuCustomizationView: View {
                 productId: productId,
                 quantity: quantity,
                 options: optionsString,
-                specialInstructions: instructionsValue
+                specialInstructions: instructionsValue,
+                isUpsell: isUpsell,
+                source: source
             )
 
             let hadScheduledTime = !(cartViewModel.createdBasket?.timewanted?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)

@@ -299,4 +299,74 @@ final class MODTests: XCTestCase {
         )
         XCTAssertEqual(built, .scheduled(year: 2026, month: 12, day: 1, hour: 17, minute: 30))
     }
+
+    @MainActor
+    func testRetrieveCrossSellItemsDecodesAndFiltersByHandoffMode() throws {
+        XCTAssertEqual(
+            LSAPIEndpoints.retrieveCrossSellItems(basketId: "73d6f9c2-60cb-474c-bb36-9686bf1dea83"),
+            "baskets/73d6f9c2-60cb-474c-bb36-9686bf1dea83/upsell"
+        )
+
+        let json = """
+        {
+          "groups": [
+            {
+              "title": "Desserts",
+              "type": "smart",
+              "items": [
+                {
+                  "id": 41845400937822440,
+                  "name": "Cookie",
+                  "chainproductid": 31485940285671584,
+                  "description": "Fresh baked cookie.",
+                  "cost": "$3.50",
+                  "numericcost": 3.5,
+                  "shortdescription": "Cookie",
+                  "source": "smart-cross-sell-product",
+                  "images": [
+                    {
+                      "groupname": "desktop-menu",
+                      "isdefault": true,
+                      "filename": "image15382.jpg",
+                      "url": null
+                    }
+                  ],
+                  "availability": { "always": true, "now": true, "isdisabled": false },
+                  "unavailablehandoffmodes": ["drivethru"]
+                },
+                {
+                  "id": 999999,
+                  "name": "Custom Drink",
+                  "cost": "$0.00",
+                  "numericcost": 0.0,
+                  "unavailablehandoffmodes": ["pickup"],
+                  "availability": { "isdisabled": false }
+                }
+              ]
+            }
+          ],
+          "imagepath": "https://menu-images.com/"
+        }
+        """
+
+        let data = try XCTUnwrap(json.data(using: .utf8))
+        let decoded = try JSONDecoder().decode(CrossSellResponse.self, from: data)
+
+        let cartVM = CartViewModel.shared
+        cartVM.crossSellResponse = decoded
+
+        let pickupItems = cartVM.visibleCrossSellItems(for: "pickup")
+        XCTAssertEqual(pickupItems.count, 1)
+        XCTAssertEqual(pickupItems.first?.item.id, 41845400937822440)
+        XCTAssertEqual(pickupItems.first?.groupTitle, "Desserts")
+        XCTAssertEqual(pickupItems.first?.imageURL?.absoluteString, "https://menu-images.com/image15382.jpg")
+        XCTAssertEqual(pickupItems.first?.item.requiresCustomizationForPrice, false)
+
+        let driveThruItems = cartVM.visibleCrossSellItems(for: "drivethru")
+        XCTAssertEqual(driveThruItems.count, 1)
+        XCTAssertEqual(driveThruItems.first?.item.id, 999999)
+        XCTAssertEqual(driveThruItems.first?.item.requiresCustomizationForPrice, true)
+
+        cartVM.clearSavedBasket()
+    }
 }

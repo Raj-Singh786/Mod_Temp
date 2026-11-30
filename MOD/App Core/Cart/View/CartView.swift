@@ -29,6 +29,7 @@ struct CartView: View {
     @State private var showEditPizza: Bool = false
     @State private var itemToEdit: CartItem? = nil
     @State private var basketProductToEdit: BasketProduct? = nil
+    @State private var selectedCrossSellForCustomization: CrossSellItem? = nil
     @State private var showUpdateErrorAlert: Bool = false
     @State private var updateErrorAlertMessage: String = ""
     @State private var showCheckoutSuccess: Bool = false
@@ -189,6 +190,11 @@ struct CartView: View {
             return
         }
         await cartViewModel.retrieveBasket(basketId: validId, clearIfInvalid: true)
+        if let basket = cartViewModel.createdBasket,
+           basket.isupsellenabled != false,
+           !(basket.products ?? []).isEmpty {
+            await cartViewModel.retrieveCrossSellItems(basketId: validId)
+        }
     }
 
     private func selectedChoiceIds(for product: BasketProduct) -> [Int64] {
@@ -263,6 +269,10 @@ struct CartView: View {
             if let errorMsg = cartViewModel.updateProductErrorMessage {
                 updateErrorAlertMessage = errorMsg
                 showUpdateErrorAlert = true
+            } else if let basket = cartViewModel.createdBasket,
+                      basket.isupsellenabled != false,
+                      !(basket.products ?? []).isEmpty {
+                await cartViewModel.retrieveCrossSellItems(basketId: basketId)
             }
         }
     }
@@ -277,6 +287,26 @@ struct CartView: View {
                 basketProductId: basketProductId
             )
             if let errorMsg = cartViewModel.removeProductErrorMessage {
+                updateErrorAlertMessage = errorMsg
+                showUpdateErrorAlert = true
+            } else if let basket = cartViewModel.createdBasket,
+                      basket.isupsellenabled != false,
+                      !(basket.products ?? []).isEmpty {
+                await cartViewModel.retrieveCrossSellItems(basketId: basketId)
+            }
+        }
+    }
+
+    private func handleCrossSellTap(_ item: CrossSellItem) {
+        if item.requiresCustomizationForPrice {
+            selectedCrossSellForCustomization = item
+            return
+        }
+
+        guard let basketId = resolvedActiveBasketId() else { return }
+        Task {
+            await cartViewModel.addCrossSellItemToBasket(basketId: basketId, item: item)
+            if let errorMsg = cartViewModel.addProductErrorMessage {
                 updateErrorAlertMessage = errorMsg
                 showUpdateErrorAlert = true
             }
@@ -352,8 +382,8 @@ struct CartView: View {
                             // 3. "+ ADD MORE" & "CHANGE STORE OR FULFILLMENT" Actions
                             cartActionsSection
                             
-                            // 4. Upsell Card: "GOES GREAT WITH YOUR ORDER" (No Name Cake)
-                            goesGreatWithOrderCard
+                            // 4. Cross-Sell / Upsell Section ("GOES GREAT WITH YOUR ORDER")
+                            goesGreatWithOrderSection
                             
                             // 5. SUMMARY Card
                             orderSummaryCard
@@ -445,6 +475,32 @@ struct CartView: View {
                     showEditPizza = false
                 })
             }
+        }
+        .fullScreenCover(item: $selectedCrossSellForCustomization) { item in
+            let imageURL = item.resolvedImageURL(baseImagePath: cartViewModel.crossSellResponse?.imagePath)
+            MenuCustomizationView(
+                productId: item.id,
+                vendorId: activeBasket?.vendorid,
+                isUpsell: true,
+                source: item.source,
+                pizzaTitle: item.displayTitle.uppercased(),
+                pizzaCategory: "SUGGESTED",
+                pizzaDescription: item.displayDescription,
+                pizzaImageName: "",
+                productImageURL: imageURL,
+                itemPrice: item.displayCostText.isEmpty ? nil : item.displayCostText,
+                showRecipeStyle: false,
+                onBack: {
+                    selectedCrossSellForCustomization = nil
+                },
+                onAddToCart: { _, _, _ in
+                    if let basketId = resolvedActiveBasketId() {
+                        Task {
+                            await cartViewModel.retrieveCrossSellItems(basketId: basketId)
+                        }
+                    }
+                }
+            )
         }
         .fullScreenCover(isPresented: $showCheckoutView) {
             CheckoutView(
@@ -936,7 +992,173 @@ struct CartView: View {
         }
     }
     
-    // MARK: - 4. "GOES GREAT WITH YOUR ORDER" Upsell Card
+    // MARK: - 4. "GOES GREAT WITH YOUR ORDER" Cross-Sell Section
+
+    @ViewBuilder
+    private var goesGreatWithOrderSection: some View {
+        if activeBasket != nil {
+            if activeBasket?.isupsellenabled == false {
+                EmptyView()
+            } else if cartViewModel.isLoadingCrossSell && cartViewModel.crossSellResponse == nil {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .tint(Color("Button_red"))
+                    Text("Loading recommendations...")
+                        .font(.barlowMedium(size: 13))
+                        .foregroundColor(Color("text_gary"))
+                    Spacer()
+                }
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(Color.white)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(Color(red: 0xF5 / 255.0, green: 0xEE / 255.0, blue: 0xF0 / 255.0), lineWidth: 1.2)
+                        )
+                )
+            } else {
+                let entries = cartViewModel.visibleCrossSellItems(for: activeBasket?.deliverymode)
+                if entries.isEmpty {
+                    EmptyView()
+                } else if entries.count == 1, let single = entries.first {
+                    crossSellItemCard(single.item, groupTitle: single.groupTitle, imageURL: single.imageURL)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(entries, id: \.item.id) { entry in
+                                crossSellItemCard(entry.item, groupTitle: entry.groupTitle, imageURL: entry.imageURL)
+                                    .frame(width: 315)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            goesGreatWithOrderCard
+        }
+    }
+
+    private func crossSellItemCard(
+        _ item: CrossSellItem,
+        groupTitle: String?,
+        imageURL: URL?
+    ) -> some View {
+        let isAdding = cartViewModel.addingCrossSellItemIds.contains(item.id)
+        let eyebrowTitle = (groupTitle?.isEmpty == false)
+            ? "GOES GREAT WITH YOUR ORDER · \((groupTitle ?? "").uppercased())"
+            : "GOES GREAT WITH\nYOUR ORDER"
+        let buttonTitle: String = {
+            if item.requiresCustomizationForPrice {
+                return "CUSTOMIZE"
+            }
+            let priceText = item.displayCostText
+            return priceText.isEmpty ? "+ ADD" : "+ ADD \(priceText)"
+        }()
+
+        return HStack(alignment: .center, spacing: 12) {
+            crossSellThumbnail(imageURL: imageURL)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(eyebrowTitle)
+                    .font(.oswaldMedium(size: 11))
+                    .tracking(0.6)
+                    .foregroundColor(Color("Button_red"))
+                    .lineLimit(2)
+                    .lineSpacing(1.5)
+
+                Text(item.displayTitle.uppercased())
+                    .font(.oswaldBold(size: 15.5))
+                    .tracking(0.4)
+                    .foregroundColor(Color("app_black"))
+                    .lineLimit(1)
+
+                if !item.displayDescription.isEmpty {
+                    Text(item.displayDescription)
+                        .font(.barlowRegular(size: 11.5))
+                        .foregroundColor(Color("text_gary"))
+                        .lineLimit(3)
+                        .lineSpacing(1.5)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            crossSellActionButton(item: item, buttonTitle: buttonTitle, isAdding: isAdding)
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.white)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(Color(red: 0xF5 / 255.0, green: 0xEE / 255.0, blue: 0xF0 / 255.0), lineWidth: 1.2)
+                )
+                .shadow(color: Color.black.opacity(0.02), radius: 4, x: 0, y: 1)
+        )
+    }
+
+    private func crossSellThumbnail(imageURL: URL?) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color("pizza_found"))
+                .frame(width: 64, height: 64)
+
+            if let imageURL {
+                AsyncImage(url: imageURL) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image
+                            .resizable()
+                            .scaledToFill()
+                    default:
+                        Image(systemName: "fork.knife")
+                            .font(.system(size: 20))
+                            .foregroundColor(Color("text_gary"))
+                    }
+                }
+                .frame(width: 52, height: 52)
+                .clipShape(Circle())
+            } else {
+                Image("Desert")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 52, height: 52)
+                    .clipShape(Circle())
+            }
+        }
+    }
+
+    private func crossSellActionButton(
+        item: CrossSellItem,
+        buttonTitle: String,
+        isAdding: Bool
+    ) -> some View {
+        Button(action: {
+            handleCrossSellTap(item)
+        }) {
+            Group {
+                if isAdding {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                } else {
+                    Text(buttonTitle)
+                        .font(.oswaldMedium(size: 13))
+                        .tracking(0.6)
+                        .foregroundColor(.white)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(minWidth: 74, minHeight: 36)
+            .background(
+                Capsule()
+                    .fill(Color("Button_red"))
+                    .shadow(color: Color("Button_red").opacity(0.35), radius: 5, x: 0, y: 2)
+            )
+        }
+        .disabled(isAdding)
+        .buttonStyle(PlainButtonStyle())
+    }
     
     private var goesGreatWithOrderCard: some View {
         HStack(alignment: .center, spacing: 12) {

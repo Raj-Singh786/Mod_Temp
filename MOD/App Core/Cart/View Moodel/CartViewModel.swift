@@ -40,6 +40,11 @@ final class CartViewModel: ObservableObject {
     @Published var pendingTimeWantedRequest: SetBasketTimeWantedRequest?
     @Published var pendingTimeWantedVendorId: Int64?
 
+    @Published var crossSellResponse: CrossSellResponse?
+    @Published var isLoadingCrossSell = false
+    @Published var crossSellErrorMessage: String?
+    @Published var addingCrossSellItemIds: Set<Int64> = []
+
     var isUpdatingProductInBasket: Bool {
         !updatingBasketProductIds.isEmpty
     }
@@ -68,6 +73,10 @@ final class CartViewModel: ObservableObject {
         timeWantedResetNotice = nil
         pendingTimeWantedRequest = nil
         pendingTimeWantedVendorId = nil
+        crossSellResponse = nil
+        isLoadingCrossSell = false
+        crossSellErrorMessage = nil
+        addingCrossSellItemIds.removeAll()
     }
 
 
@@ -614,6 +623,123 @@ final class CartViewModel: ObservableObject {
         } else {
             pendingTimeWantedRequest = scheduledRequest
             pendingTimeWantedVendorId = vendorId
+        }
+    }
+
+    // MARK: - Retrieve Cross-Sell Items API
+
+    func retrieveCrossSellItems(basketId: String) async {
+        guard !isLoadingCrossSell else { return }
+
+        let trimmedBasketId = basketId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedBasketId.isEmpty else {
+            crossSellErrorMessage = "Invalid basket ID."
+            return
+        }
+
+        isLoadingCrossSell = true
+        crossSellErrorMessage = nil
+
+        defer {
+            isLoadingCrossSell = false
+        }
+
+        do {
+            let response: CrossSellResponse =
+                try await LSNetworkManager.shared.get(
+                    LSAPIEndpoints.retrieveCrossSellItems(basketId: trimmedBasketId),
+                    parameters: nil,
+                    apiType: .olo
+                )
+
+            guard !Task.isCancelled else { return }
+
+            crossSellResponse = response
+            crossSellErrorMessage = nil
+
+            let itemCount = response.groups?.reduce(0) { $0 + ($1.items?.count ?? 0) } ?? 0
+            LSLogger.info(
+                """
+                Cross-Sell Items Loaded:
+                Basket ID: \(trimmedBasketId)
+                Groups: \(response.groups?.count ?? 0)
+                Items: \(itemCount)
+                """
+            )
+        } catch is CancellationError {
+            return
+        } catch let error as LSNetworkError {
+            crossSellErrorMessage = error.customerDisplayMessage
+            LSLogger.error(
+                "Retrieve Cross-Sell API Error: status=\(error.statusCode.map(String.init) ?? "n/a"), OLO num=\(error.oloErrorNumber.map(String.init) ?? "none")"
+            )
+        } catch is URLError {
+            crossSellErrorMessage = "Please check your internet connection."
+            LSLogger.error("Retrieve Cross-Sell API Error: offline")
+        } catch {
+            crossSellErrorMessage = error.localizedDescription
+            LSLogger.error("Retrieve Cross-Sell API Error: \(error.localizedDescription)")
+        }
+    }
+
+    /// Returns flattened visible cross-sell items filtered by availability and current handoff mode.
+    func visibleCrossSellItems(
+        for deliveryMode: String?
+    ) -> [(groupTitle: String?, item: CrossSellItem, imageURL: URL?)] {
+        guard let response = crossSellResponse,
+              let groups = response.groups else { return [] }
+
+        let baseImagePath = response.imagePath
+        let normalizedMode = deliveryMode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var seenItemIds = Set<Int64>()
+        var results: [(groupTitle: String?, item: CrossSellItem, imageURL: URL?)] = []
+
+        for group in groups {
+            let groupTitle = group.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+            for item in group.items ?? [] {
+                guard item.availability?.isDisabled != true else { continue }
+                let trimmedName = item.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard !trimmedName.isEmpty else { continue }
+
+                if let normalizedMode, !normalizedMode.isEmpty,
+                   let blocked = item.unavailableHandoffModes,
+                   blocked.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedMode }) {
+                    continue
+                }
+
+                if seenItemIds.insert(item.id).inserted {
+                    let imgURL = item.resolvedImageURL(baseImagePath: baseImagePath)
+                    results.append((groupTitle: groupTitle, item: item, imageURL: imgURL))
+                }
+            }
+        }
+
+        return results
+    }
+
+    func addCrossSellItemToBasket(
+        basketId: String,
+        item: CrossSellItem
+    ) async {
+        guard !addingCrossSellItemIds.contains(item.id) else { return }
+
+        addingCrossSellItemIds.insert(item.id)
+        defer {
+            addingCrossSellItemIds.remove(item.id)
+        }
+
+        let request = AddProductToBasketRequest(
+            productId: item.id,
+            quantity: 1,
+            options: "",
+            isUpsell: true,
+            source: item.source
+        )
+
+        await addProductToBasket(basketId: basketId, request: request)
+
+        if addProductErrorMessage == nil {
+            await retrieveCrossSellItems(basketId: basketId)
         }
     }
     
