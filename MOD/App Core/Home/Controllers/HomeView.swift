@@ -206,8 +206,12 @@ struct HomeView: View {
         }
         .fullScreenCover(isPresented: $showBuildYourPizzaHero) {
             let byoMatch = viewModel.menuProductMatch(forTitle: "BUILD YOUR PIZZA")
+            let activeVendorId = selectedStoreId.flatMap(Int64.init)
+                ?? viewModel.selectedRestaurantId.map(Int64.init)
+                ?? viewModel.nearestRestaurant?.id.map(Int64.init)
             MenuCustomizationView(
                 productId: byoMatch?.id,
+                vendorId: activeVendorId,
                 pizzaTitle: "BUILD YOUR PIZZA",
                 pizzaCategory: "PIZZAS",
                 pizzaDescription: "Build your own with 40+ toppings and 8 finishing sauces — all for one price. Supports independent half-and-half recipes.",
@@ -221,8 +225,12 @@ struct HomeView: View {
             )
         }
         .fullScreenCover(item: $selectedHomeItemForCustomization) { item in
+            let activeVendorId = selectedStoreId.flatMap(Int64.init)
+                ?? viewModel.selectedRestaurantId.map(Int64.init)
+                ?? viewModel.nearestRestaurant?.id.map(Int64.init)
             MenuCustomizationView(
                 productId: item.id,
+                vendorId: activeVendorId,
                 pizzaTitle: item.title,
                 pizzaCategory: item.categoryName.isEmpty ? (item.title.uppercased().contains("SALAD") ? "SALADS" : "PIZZAS") : item.categoryName.uppercased(),
                 pizzaDescription: item.description,

@@ -43,9 +43,13 @@ final class CartManager: ObservableObject {
     @Published var items: [CartItem] = []
     @Published var showCartSheet: Bool = false
     @Published var appliedReward: AppliedReward? = nil
+    @Published private(set) var basketBadgeCount: Int? = nil
     
     var totalItemCount: Int {
-        items.reduce(0) { $0 + $1.quantity }
+        if let basketBadgeCount {
+            return basketBadgeCount
+        }
+        return items.reduce(0) { $0 + $1.quantity }
     }
     
     var totalPrice: Double {
@@ -124,7 +128,26 @@ final class CartManager: ObservableObject {
     func clearCart() {
         items.removeAll()
         appliedReward = nil
+        basketBadgeCount = nil
         postUpdates()
+    }
+
+    func updateBasketBadgeCount(from basket: AddProductToBasketResponse?) {
+        if let basket {
+            basketBadgeCount = basket.products?.reduce(0) { $0 + ($1.quantity ?? 0) } ?? 0
+        } else {
+            basketBadgeCount = nil
+        }
+        postUpdates()
+    }
+
+    func clearSavedBasket() {
+        SavedBasketStore.shared.clearSavedBasket()
+        clearCart()
+        Task { @MainActor in
+            CartViewModel.shared.createdBasket = nil
+            CartViewModel.shared.addProductErrorMessage = nil
+        }
     }
     
     private func postUpdates() {

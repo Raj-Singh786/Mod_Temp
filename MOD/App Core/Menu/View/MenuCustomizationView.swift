@@ -197,6 +197,7 @@ struct MenuCustomizationView: View {
     // MARK: - Customization Target Info
     
     var productId: Int64? = nil
+    var vendorId: Int64? = nil
     var pizzaTitle: String = "BUILD YOUR PIZZA"
     var pizzaCategory: String = "PIZZAS"
     var pizzaDescription: String = "Build your own with 40+ toppings and 8 finishing sauces — all for one price. Supports independent half-and-half recipes."
@@ -214,13 +215,18 @@ struct MenuCustomizationView: View {
     
     @Environment(\.dismiss) private var dismiss
     @StateObject private var menuViewModel = MenuViewModel()
+    @ObservedObject private var cartViewModel = CartViewModel.shared
     @ObservedObject private var homeViewModel = HomeViewModel.shared
     
     // MARK: - Configuration State
     
     @State private var recipeStyle: RecipeStyle = .whole
     @State private var quantity: Int = 1
+    @State private var specialInstructions: String = ""
     @State private var showAddedToast: Bool = false
+    @State private var showBasketErrorAlert: Bool = false
+    @State private var basketAlertMessage: String = ""
+    @State private var didAddToCartSuccessfully: Bool = false
     @State private var isCustomBuildActive: Bool = false
     @State private var selectedModifierOptionsByGroup: [Int64: [Int64]] = [:]
     @State private var apiOptionAmounts: [Int64: ToppingAmount] = [:]
@@ -230,6 +236,7 @@ struct MenuCustomizationView: View {
     
     init(
         productId: Int64? = nil,
+        vendorId: Int64? = nil,
         pizzaTitle: String = "",
         pizzaCategory: String = "",
         pizzaDescription: String = "",
@@ -243,6 +250,7 @@ struct MenuCustomizationView: View {
         onCartTap: (() -> Void)? = nil
     ) {
         self.productId = productId
+        self.vendorId = vendorId
         self.pizzaTitle = pizzaTitle
         self.pizzaCategory = pizzaCategory
         self.pizzaDescription = pizzaDescription
@@ -275,6 +283,21 @@ struct MenuCustomizationView: View {
         productId ?? resolvedProductMatch?.id
     }
 
+    private var resolvedVendorId: Int64? {
+        if let vendorId, vendorId > 0 { return vendorId }
+        if let selectedId = homeViewModel.selectedRestaurantId, selectedId > 0 {
+            return Int64(selectedId)
+        }
+        if let menuRestId = homeViewModel.menuResturentId,
+           let parsed = Int64(menuRestId), parsed > 0 {
+            return parsed
+        }
+        if let nearestId = homeViewModel.nearestRestaurant?.id, nearestId > 0 {
+            return Int64(nearestId)
+        }
+        return nil
+    }
+
     private var resolvedProductImageURL: URL? {
         productImageURL ?? resolvedProductMatch?.imageURL
     }
@@ -289,6 +312,25 @@ struct MenuCustomizationView: View {
         let selectedOptionIds = Set(selectedModifierOptionsByGroup.values.flatMap { $0 })
         var visibleEntries: [(id: Int64, group: ModifierOptionGroup)] = []
         var seenGroupIds = Set<Int64>()
+
+        func appendNestedChildGroups(for group: ModifierOptionGroup, groupId: Int64) {
+            let validOptions = activeOptions(in: group)
+            let selectedInThisGroup = Set(selectedModifierOptionsByGroup[groupId] ?? [])
+            for (optIdx, option) in validOptions.enumerated() {
+                let optId = effectiveOptionId(for: option, groupId: groupId, index: optIdx)
+                guard selectedInThisGroup.contains(optId), let nested = option.modifiers else { continue }
+                for (childIdx, child) in nested.enumerated() {
+                    guard let childGroup = child.asOptionGroup(),
+                          childGroup.availability?.isDisabled != true,
+                          !activeOptions(in: childGroup).isEmpty else { continue }
+                    let childId = childGroup.id ?? (groupId * 1_000 + Int64(childIdx + 1))
+                    if seenGroupIds.insert(childId).inserted {
+                        visibleEntries.append((childId, childGroup))
+                        appendNestedChildGroups(for: childGroup, groupId: childId)
+                    }
+                }
+            }
+        }
 
         for (index, group) in rawGroups.enumerated() {
             guard group.availability?.isDisabled != true else { continue }
@@ -305,21 +347,7 @@ struct MenuCustomizationView: View {
                 visibleEntries.append((effId, group))
             }
 
-            // Include nested child option groups on selected options (if any)
-            let selectedInThisGroup = Set(selectedModifierOptionsByGroup[effId] ?? [])
-            for (optIdx, option) in validOptions.enumerated() {
-                let optId = effectiveOptionId(for: option, groupId: effId, index: optIdx)
-                guard selectedInThisGroup.contains(optId), let nested = option.modifiers else { continue }
-                for (childIdx, child) in nested.enumerated() {
-                    guard let childGroup = child.asOptionGroup(),
-                          childGroup.availability?.isDisabled != true,
-                          !activeOptions(in: childGroup).isEmpty else { continue }
-                    let childId = childGroup.id ?? (effId * 1_000 + Int64(childIdx + 1))
-                    if seenGroupIds.insert(childId).inserted {
-                        visibleEntries.append((childId, childGroup))
-                    }
-                }
-            }
+            appendNestedChildGroups(for: group, groupId: effId)
         }
 
         return visibleEntries
@@ -767,6 +795,11 @@ struct MenuCustomizationView: View {
         }
         .onChange(of: menuViewModel.productModifiers?.optionGroups?.count ?? 0) { _ in
             initializeDefaultSelectionsIfNeeded()
+        }
+        .alert("Unable to Add to Cart", isPresented: $showBasketErrorAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(basketAlertMessage)
         }
     }
     
@@ -1262,6 +1295,154 @@ struct MenuCustomizationView: View {
     
     // MARK: - Fixed Bottom Checkout Bar
     
+    private var isSubmittingToBasket: Bool {
+        menuViewModel.isCreatingBasket || cartViewModel.isAddingProductToBasket
+    }
+
+    private var canSubmitCurrentItem: Bool {
+        resolvedProductId != nil
+            && !menuViewModel.isModifierLoading
+            && menuViewModel.modifierErrorMessage == nil
+            && missingMandatoryGroups.isEmpty
+    }
+
+    private var selectedOptionIdsForBasket: String {
+        var seen = Set<Int64>()
+        var ids: [String] = []
+        for entry in selectedAPIOptionEntries {
+            guard let choiceId = entry.option.id, choiceId > 0 else { continue }
+            if seen.insert(choiceId).inserted {
+                ids.append(String(choiceId))
+            }
+        }
+        return ids.joined(separator: ",")
+    }
+
+    private func addToCartButton(title: String, isSaladItem: Bool) -> some View {
+        let isSubmitting = isSubmittingToBasket
+        let isEnabled = canSubmitCurrentItem && !isSubmitting && !didAddToCartSuccessfully
+        let fillColor = canSubmitCurrentItem ? Color("Button_red") : Color.gray.opacity(0.45)
+
+        return Button(action: {
+            handleAddToCartTap(isSaladItem: isSaladItem)
+        }) {
+            Group {
+                if isSubmitting {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                        Text("ADDING...")
+                            .font(.oswaldMedium(size: 15))
+                            .tracking(0.8)
+                            .foregroundColor(.white)
+                    }
+                } else {
+                    Text(title)
+                        .font(.oswaldMedium(size: 15))
+                        .tracking(0.8)
+                        .foregroundColor(.white)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background(
+                Capsule()
+                    .fill(fillColor.opacity(isSubmitting ? 0.85 : 1.0))
+                    .shadow(color: isEnabled ? Color("Button_red").opacity(0.35) : .clear, radius: 6, x: 0, y: 3)
+            )
+        }
+        .disabled(!isEnabled)
+        .buttonStyle(PlainButtonStyle())
+    }
+
+    private func handleAddToCartTap(isSaladItem: Bool) {
+        guard !isSubmittingToBasket, !didAddToCartSuccessfully else { return }
+
+        guard let productId = resolvedProductId, productId > 0 else {
+            basketAlertMessage = "Unable to identify this menu item."
+            showBasketErrorAlert = true
+            return
+        }
+
+        guard let vendorId = resolvedVendorId, vendorId > 0 else {
+            basketAlertMessage = "Please select a restaurant before adding items to your cart."
+            showBasketErrorAlert = true
+            return
+        }
+
+        let unitPrice = isSaladItem ? effectiveSingleSaladPrice : effectiveSinglePizzaPrice
+        let finalPrice = isSaladItem ? effectiveFinalSaladTotalPrice : effectiveFinalTotalPrice
+        let itemCalories = isSaladItem ? effectiveSaladCalories : effectiveSinglePizzaCalories
+        let detailsText = apiSelectedDetailsSummary.isEmpty ? "Standard build" : apiSelectedDetailsSummary
+
+        let optionsString = selectedOptionIdsForBasket
+        let trimmedInstructions = specialInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        let instructionsValue: String? = trimmedInstructions.isEmpty ? nil : trimmedInstructions
+
+        Task {
+            // 1. Get a basket id (reuse if same restaurant & under 6 days old; discard if restaurant changed)
+            if SavedBasketStore.shared.isDifferentRestaurantSaved(for: vendorId) {
+                cartViewModel.clearSavedBasket()
+                CartManager.shared.clearCart()
+            }
+
+            let basketId: String
+            if let existingBasketId = SavedBasketStore.shared.validBasketId(for: vendorId) {
+                basketId = existingBasketId
+            } else {
+                await menuViewModel.createBasket(for: vendorId)
+
+                let createdId = menuViewModel.createdBasket?.id?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if let errorMsg = menuViewModel.basketErrorMessage {
+                    basketAlertMessage = errorMsg
+                    showBasketErrorAlert = true
+                    return
+                }
+                guard !createdId.isEmpty else {
+                    basketAlertMessage = "Unable to create a basket. Please try again."
+                    showBasketErrorAlert = true
+                    return
+                }
+
+                SavedBasketStore.shared.saveBasket(id: createdId, vendorId: vendorId)
+                basketId = createdId
+            }
+
+            // 2. Build AddProductToBasketRequest
+            let request = AddProductToBasketRequest(
+                productId: productId,
+                quantity: quantity,
+                options: optionsString,
+                specialInstructions: instructionsValue
+            )
+
+            // 3. Add product to basket
+            await cartViewModel.addProductToBasket(basketId: basketId, request: request)
+
+            // 4. Dismiss on success or show error
+            if let errorMsg = cartViewModel.addProductErrorMessage {
+                basketAlertMessage = errorMsg
+                showBasketErrorAlert = true
+                return
+            }
+
+            CartManager.shared.addItem(
+                title: pizzaTitle,
+                price: unitPrice,
+                quantity: quantity,
+                details: detailsText,
+                calories: itemCalories,
+                imageName: pizzaImageName
+            )
+
+            didAddToCartSuccessfully = true
+            onAddToCart?(quantity, finalPrice, itemCalories)
+            showAddedToast = true
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            dismiss()
+        }
+    }
+
     private var bottomCheckoutBar: some View {
         VStack(spacing: 8) {
             // Row 1: Quantity Selector + ADD TO CART Button
@@ -1278,7 +1459,7 @@ struct MenuCustomizationView: View {
                             .foregroundColor(quantity > 1 ? Color("app_black") : Color("text_gary"))
                             .frame(width: 32, height: 46)
                     }
-                    .disabled(quantity <= 1)
+                    .disabled(quantity <= 1 || isSubmittingToBasket)
                     
                     Text("\(quantity)")
                         .font(.oswaldMedium(size: 16))
@@ -1292,6 +1473,7 @@ struct MenuCustomizationView: View {
                             .foregroundColor(Color("app_black"))
                             .frame(width: 32, height: 46)
                     }
+                    .disabled(isSubmittingToBasket)
                 }
                 .padding(.horizontal, 4)
                 .background(
@@ -1301,39 +1483,10 @@ struct MenuCustomizationView: View {
                 )
                 
                 // ADD TO CART Button
-                let canSubmit = resolvedProductId != nil && !menuViewModel.isModifierLoading && menuViewModel.modifierErrorMessage == nil && missingMandatoryGroups.isEmpty
-                Button(action: {
-                    let detailsText = apiSelectedDetailsSummary.isEmpty ? "Standard build" : apiSelectedDetailsSummary
-                    
-                    CartManager.shared.addItem(
-                        title: pizzaTitle,
-                        price: effectiveSinglePizzaPrice,
-                        quantity: quantity,
-                        details: detailsText,
-                        calories: effectiveSinglePizzaCalories,
-                        imageName: pizzaImageName
-                    )
-                    
-                    onAddToCart?(quantity, effectiveFinalTotalPrice, effectiveSinglePizzaCalories)
-                    showAddedToast = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                        dismiss()
-                    }
-                }) {
-                    Text("ADD TO CART — $\(String(format: "%.2f", effectiveFinalTotalPrice))")
-                        .font(.oswaldMedium(size: 15))
-                        .tracking(0.8)
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 50)
-                        .background(
-                            Capsule()
-                                .fill(canSubmit ? Color("Button_red") : Color.gray.opacity(0.45))
-                                .shadow(color: canSubmit ? Color("Button_red").opacity(0.35) : .clear, radius: 6, x: 0, y: 3)
-                        )
-                }
-                .disabled(!canSubmit)
-                .buttonStyle(PlainButtonStyle())
+                addToCartButton(
+                    title: "ADD TO CART — $\(String(format: "%.2f", effectiveFinalTotalPrice))",
+                    isSaladItem: false
+                )
             }
             
             // Row 2: Final Total Calorie Count Display (Directly below Add to Cart Button as requested!)
@@ -1698,6 +1851,47 @@ struct MenuCustomizationView: View {
         return calText.isEmpty ? "Included" : calText
     }
 
+    // MARK: - Special Instructions Section
+
+    @ViewBuilder
+    private var specialInstructionsSection: some View {
+        if homeViewModel.selectedRestaurant?.supportsspecialinstructions != false {
+            let maxLength = homeViewModel.selectedRestaurant?.specialinstructionsmaxlength
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("SPECIAL INSTRUCTIONS")
+                        .font(.oswaldLight(size: 20))
+                        .tracking(0.8)
+                        .foregroundColor(Color("app_black"))
+
+                    Text("· Optional")
+                        .font(.barlowRegular(size: 13))
+                        .foregroundColor(Color("text_gary"))
+
+                    Spacer()
+                }
+
+                TextField("Any allergies or prep notes?", text: $specialInstructions)
+                    .font(.barlowRegular(size: 14))
+                    .foregroundColor(Color("app_black"))
+                    .padding(14)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.white)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: 1.2)
+                            )
+                    )
+                    .onChange(of: specialInstructions) { newValue in
+                        if let maxLength, maxLength > 0, newValue.count > maxLength {
+                            specialInstructions = String(newValue.prefix(maxLength))
+                        }
+                    }
+            }
+        }
+    }
+
     // MARK: - Pizza Customization Content
     
     private var pizzaCustomizationContent: some View {
@@ -1709,6 +1903,8 @@ struct MenuCustomizationView: View {
             titleBadgeSection
             
             apiModifierContentSections
+
+            specialInstructionsSection
             
             // Nutrition Facts Table Card
             nutritionSummaryCard
@@ -1726,6 +1922,8 @@ struct MenuCustomizationView: View {
             saladTitleSection
             
             apiModifierContentSections
+
+            specialInstructionsSection
             
             // Nutrition Info Card & Shared Kitchen Disclaimer
             saladNutritionSection
@@ -1873,7 +2071,7 @@ struct MenuCustomizationView: View {
                             .foregroundColor(quantity > 1 ? Color("app_black") : Color("text_gary"))
                             .frame(width: 30, height: 46)
                     }
-                    .disabled(quantity <= 1)
+                    .disabled(quantity <= 1 || isSubmittingToBasket)
                     
                     Text("\(quantity)")
                         .font(.barlowBold(size: 16))
@@ -1887,6 +2085,7 @@ struct MenuCustomizationView: View {
                             .foregroundColor(Color("app_black"))
                             .frame(width: 30, height: 46)
                     }
+                    .disabled(isSubmittingToBasket)
                 }
                 .padding(.horizontal, 6)
                 .background(
@@ -1896,39 +2095,10 @@ struct MenuCustomizationView: View {
                 )
                 
                 // ADD TO CART · $ Button
-                let canSubmitSalad = resolvedProductId != nil && !menuViewModel.isModifierLoading && menuViewModel.modifierErrorMessage == nil && missingMandatoryGroups.isEmpty
-                Button(action: {
-                    let detailsText = apiSelectedDetailsSummary.isEmpty ? "Standard build" : apiSelectedDetailsSummary
-                    
-                    CartManager.shared.addItem(
-                        title: pizzaTitle,
-                        price: effectiveSingleSaladPrice,
-                        quantity: quantity,
-                        details: detailsText,
-                        calories: effectiveSaladCalories,
-                        imageName: pizzaImageName
-                    )
-                    
-                    onAddToCart?(quantity, effectiveFinalSaladTotalPrice, effectiveSaladCalories)
-                    showAddedToast = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                        dismiss()
-                    }
-                }) {
-                    Text("ADD TO CART · $\(String(format: "%.2f", effectiveFinalSaladTotalPrice))")
-                        .font(.oswaldMedium(size: 15))
-                        .tracking(0.8)
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 50)
-                        .background(
-                            Capsule()
-                                .fill(canSubmitSalad ? Color("Button_red") : Color.gray.opacity(0.45))
-                                .shadow(color: canSubmitSalad ? Color("Button_red").opacity(0.35) : .clear, radius: 6, x: 0, y: 3)
-                        )
-                }
-                .disabled(!canSubmitSalad)
-                .buttonStyle(PlainButtonStyle())
+                addToCartButton(
+                    title: "ADD TO CART · $\(String(format: "%.2f", effectiveFinalSaladTotalPrice))",
+                    isSaladItem: true
+                )
             }
         }
         .padding(.horizontal, 16)

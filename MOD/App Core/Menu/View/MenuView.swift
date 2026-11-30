@@ -382,8 +382,10 @@ struct MenuView: View {
             )
         }
         .fullScreenCover(item: $selectedItemForCustomization) { item in
+            let activeVendorId = (homeViewModel.selectedRestaurantId ?? homeViewModel.nearestRestaurant?.id).map(Int64.init)
             MenuCustomizationView(
                 productId: item.productId,
+                vendorId: activeVendorId,
                 pizzaTitle: item.title,
                 pizzaCategory: item.categoryName.isEmpty ? (item.title.uppercased().contains("SALAD") ? "SALADS" : "PIZZAS") : item.categoryName.uppercased(),
                 pizzaDescription: item.description,

@@ -11,12 +11,30 @@ import Combine
 @MainActor
 final class CartViewModel: ObservableObject {
 
+    static let shared = CartViewModel()
+
     // MARK: - Properties
 
-    @Published var createdBasket: AddProductToBasketResponse?
+    @Published var createdBasket: AddProductToBasketResponse? {
+        didSet {
+            CartManager.shared.updateBasketBadgeCount(from: createdBasket)
+        }
+    }
 
     @Published var isAddingProductToBasket = false
     @Published var addProductErrorMessage: String?
+
+    /// Total item count derived from the sum of product quantities in `createdBasket`.
+    var basketItemCount: Int {
+        createdBasket?.products?.reduce(0) { $0 + ($1.quantity ?? 0) } ?? 0
+    }
+
+    /// Clears the persisted basket ID and resets in-memory basket state (for order submit or logout).
+    func clearSavedBasket() {
+        SavedBasketStore.shared.clearSavedBasket()
+        createdBasket = nil
+        addProductErrorMessage = nil
+    }
 
 
     // MARK: - Add Product To Basket API
