@@ -21,11 +21,14 @@ struct CartPromoItem: Identifiable, Equatable {
 struct CartView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var cartManager = CartManager.shared
+    @ObservedObject private var cartViewModel = CartViewModel.shared
+    @ObservedObject private var homeViewModel = HomeViewModel.shared
     
     // MARK: - State
     
     @State private var showEditPizza: Bool = false
     @State private var itemToEdit: CartItem? = nil
+    @State private var basketProductToEdit: BasketProduct? = nil
     @State private var showCheckoutSuccess: Bool = false
     @State private var showStoreFulfillmentSheet: Bool = false
     @State private var showCheckoutView: Bool = false
@@ -53,17 +56,80 @@ struct CartView: View {
     ]
     
     // MARK: - Computed Totals
+
+    private var activeBasket: CreateBasketResponse? {
+        cartViewModel.createdBasket
+    }
+
+    private var serverProducts: [BasketProduct] {
+        activeBasket?.products ?? []
+    }
+
+    private var isCartEmpty: Bool {
+        if activeBasket != nil {
+            return serverProducts.isEmpty
+        }
+        return cartManager.items.isEmpty
+    }
+
+    private var resolvedOrderType: Int {
+        if let mode = activeBasket?.deliverymode?.lowercased() {
+            return mode == "delivery" ? 1 : 0
+        }
+        return selectedOrderType
+    }
+
+    private var resolvedFullStoreName: String {
+        if let vendorId = activeBasket?.vendorid,
+           let matched = homeViewModel.nearbyResturants.first(where: { Int64($0.id ?? 0) == vendorId }) {
+            return matched.displayName
+        }
+        let vmName = homeViewModel.selectedStoreName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !vmName.isEmpty {
+            return vmName
+        }
+        return selectedStoreName
+    }
+
+    private var resolvedWhenText: String {
+        if let basket = activeBasket {
+            if let timeWanted = basket.timewanted?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !timeWanted.isEmpty {
+                return Self.formatTimeWantedDisplay(timeWanted)
+            }
+            if let mins = basket.leadtimeestimateminutes, mins > 0 {
+                return "ASAP · ~\(mins) min"
+            }
+            return "ASAP · ~15 min"
+        }
+        return selectedWhenText
+    }
     
     private var subtotal: Double {
-        cartManager.totalPrice
+        if let basket = activeBasket {
+            return basket.subtotal ?? 0.0
+        }
+        return cartManager.totalPrice
     }
     
     private var rewardDiscount: Double {
         cartManager.appliedReward?.discount ?? 0.0
     }
+
+    private var serverDiscountAmount: Double {
+        guard let basket = activeBasket else { return 0.0 }
+        return (basket.discount ?? 0.0) + (basket.coupondiscount ?? 0.0)
+    }
+
+    private var serverFeesAmount: Double {
+        activeBasket?.totalfees ?? 0.0
+    }
     
     private var discount: Double {
-        appliedPromoDiscount + rewardDiscount
+        if activeBasket != nil {
+            return serverDiscountAmount
+        }
+        return appliedPromoDiscount + rewardDiscount
     }
     
     private var discountedSubtotal: Double {
@@ -71,11 +137,17 @@ struct CartView: View {
     }
     
     private var estimatedTax: Double {
-        discountedSubtotal * 0.0875
+        if let basket = activeBasket {
+            return basket.salestax ?? 0.0
+        }
+        return discountedSubtotal * 0.0875
     }
     
     private var estimatedTotal: Double {
-        discountedSubtotal + estimatedTax
+        if let basket = activeBasket {
+            return basket.total ?? max(0.0, discountedSubtotal + serverFeesAmount + estimatedTax)
+        }
+        return discountedSubtotal + estimatedTax
     }
     
     private var earnedRewardsPoints: Int {
@@ -83,7 +155,29 @@ struct CartView: View {
     }
     
     private var displayStoreName: String {
-        selectedStoreName.components(separatedBy: ",").first ?? selectedStoreName
+        resolvedFullStoreName.components(separatedBy: ",").first ?? resolvedFullStoreName
+    }
+
+    private static func formatTimeWantedDisplay(_ raw: String) -> String {
+        let inputFormatter = DateFormatter()
+        inputFormatter.locale = Locale(identifier: "en_US_POSIX")
+        inputFormatter.dateFormat = "yyyyMMdd HH:mm"
+
+        if let date = inputFormatter.date(from: raw) {
+            let outputFormatter = DateFormatter()
+            outputFormatter.locale = Locale(identifier: "en_US_POSIX")
+            outputFormatter.dateFormat = "MMM d · h:mm a"
+            return "Scheduled · \(outputFormatter.string(from: date))"
+        }
+        return "Scheduled · \(raw)"
+    }
+
+    private func refreshBasketFromServer() async {
+        guard let record = SavedBasketStore.shared.loadRecord(),
+              let validId = SavedBasketStore.shared.validBasketId(for: record.vendorId) else {
+            return
+        }
+        await cartViewModel.retrieveBasket(basketId: validId, clearIfInvalid: true)
     }
     
     // MARK: - Body
@@ -96,8 +190,42 @@ struct CartView: View {
             VStack(spacing: 0) {
                 // Top Custom Navigation Bar
                 customNavigationBar
+
+                if let retrieveError = cartViewModel.retrieveBasketErrorMessage,
+                   !cartViewModel.isRetrievingBasket {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundColor(Color("Button_red"))
+                            .font(.system(size: 14))
+                        Text(retrieveError)
+                            .font(.barlowRegular(size: 12.5))
+                            .foregroundColor(Color("app_black"))
+                            .lineLimit(2)
+                        Spacer()
+                        Button("Retry") {
+                            Task {
+                                await refreshBasketFromServer()
+                            }
+                        }
+                        .font(.barlowBold(size: 12.5))
+                        .foregroundColor(Color("Button_red"))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Color(red: 0xFD / 255.0, green: 0xF2 / 255.0, blue: 0xF4 / 255.0))
+                }
                 
-                if cartManager.items.isEmpty {
+                if cartViewModel.isRetrievingBasket && activeBasket == nil && cartManager.items.isEmpty {
+                    VStack(spacing: 14) {
+                        Spacer()
+                        ProgressView()
+                            .tint(Color("Button_red"))
+                        Text("Loading your cart...")
+                            .font(.barlowMedium(size: 14))
+                            .foregroundColor(Color("text_gary"))
+                        Spacer()
+                    }
+                } else if isCartEmpty {
                     // Empty Cart View
                     emptyCartState
                 } else {
@@ -107,9 +235,15 @@ struct CartView: View {
                             // 1. Header: YOUR CART + Item Count + Selected Store
                             headerSection
                             
-                            // 2. Cart Items List Cards
-                            ForEach(cartManager.items) { item in
-                                cartItemCard(item)
+                            // 2. Cart Items List Cards (Server basket if present, else local fallback)
+                            if activeBasket != nil {
+                                ForEach(Array(serverProducts.enumerated()), id: \.offset) { _, product in
+                                    basketProductCard(product, vendorId: activeBasket?.vendorid)
+                                }
+                            } else {
+                                ForEach(cartManager.items) { item in
+                                    cartItemCard(item)
+                                }
                             }
                             
                             // 3. "+ ADD MORE" & "CHANGE STORE OR FULFILLMENT" Actions
@@ -152,8 +286,31 @@ struct CartView: View {
                 .animation(.easeInOut(duration: 0.25), value: showCheckoutSuccess)
             }
         }
+        .task {
+            await refreshBasketFromServer()
+        }
         .fullScreenCover(isPresented: $showEditPizza) {
-            if let item = itemToEdit {
+            if let product = basketProductToEdit {
+                let title = product.name ?? "Build Your Pizza"
+                let isBuildYourPizza = title.uppercased().contains("BUILD YOUR PIZZA")
+                let isSalad = title.uppercased().contains("SALAD")
+                let unitPrice = (product.totalcost ?? product.basecost ?? 0.0) / Double(max(1, product.quantity ?? 1))
+                let detailsText = product.choices?.compactMap(\.name).joined(separator: " · ")
+                MenuCustomizationView(
+                    productId: product.productId,
+                    vendorId: activeBasket?.vendorid,
+                    pizzaTitle: title,
+                    pizzaCategory: isSalad ? "SALADS" : "PIZZAS",
+                    pizzaDescription: detailsText?.isEmpty == false ? (detailsText ?? "") : (isSalad ? "Customized salad recipe" : "Customized pizza recipe"),
+                    pizzaImageName: isSalad ? "salad" : "PizzaOn",
+                    itemPrice: String(format: "$%.2f", unitPrice),
+                    showRecipeStyle: isBuildYourPizza,
+                    onBack: {
+                        showEditPizza = false
+                        basketProductToEdit = nil
+                    }
+                )
+            } else if let item = itemToEdit {
                 let isBuildYourPizza = item.title.uppercased().contains("BUILD YOUR PIZZA")
                 let isSalad = item.title.uppercased().contains("SALAD")
                 MenuCustomizationView(
@@ -183,16 +340,16 @@ struct CartView: View {
                     showCheckoutView = false
                     dismiss()
                 },
-                initialStoreName: "\(displayStoreName) · 1302 19th Ave"
+                initialStoreName: resolvedFullStoreName
             )
         }
         .sheet(isPresented: $showStoreFulfillmentSheet) {
             StoreLocationView(
-                initialOrderType: selectedOrderType,
-                currentStoreName: selectedStoreName,
+                initialOrderType: resolvedOrderType,
+                currentStoreName: resolvedFullStoreName,
                 currentDeliveryAddress: deliveryAddress,
                 currentPickupOption: selectedPickupOption,
-                currentWhenText: selectedWhenText,
+                currentWhenText: resolvedWhenText,
                 onDone: { newOrderType, newStoreName, newPickupOption, newAddress, newWhen in
                     selectedOrderType = newOrderType
                     selectedStoreName = newStoreName
@@ -281,6 +438,122 @@ struct CartView: View {
     }
     
     // MARK: - 2. Cart Item Card
+
+    private func basketProductCard(_ product: BasketProduct, vendorId: Int64?) -> some View {
+        let qty = max(1, product.quantity ?? 1)
+        let lineTotal = product.totalcost ?? ((product.basecost ?? 0.0) * Double(qty))
+        let unitPrice = lineTotal / Double(qty)
+        let choicesSummary = (product.choices ?? [])
+            .compactMap { $0.name?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+        let instructions = product.specialinstructions?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let imageAsset = (product.name ?? "").uppercased().contains("SALAD") ? "salad" : "PizzaOn"
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color("pizza_found"))
+                        .frame(width: 60, height: 60)
+
+                    Image(imageAsset)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 50, height: 50)
+                        .clipShape(Circle())
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text((product.name ?? "Custom Item").uppercased())
+                        .font(.oswaldBold(size: 17))
+                        .tracking(0.4)
+                        .foregroundColor(Color("app_black"))
+                        .lineLimit(1)
+
+                    if !choicesSummary.isEmpty {
+                        Text(choicesSummary)
+                            .font(.barlowRegular(size: 12.5))
+                            .foregroundColor(Color("text_gary"))
+                            .lineLimit(2)
+                    }
+
+                    if !instructions.isEmpty {
+                        Text("Note: \(instructions)")
+                            .font(.barlowItalic(size: 12))
+                            .foregroundColor(Color("text_gary"))
+                            .lineLimit(2)
+                    }
+
+                    HStack(spacing: 10) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "minus")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(Color("text_gary"))
+                                .frame(width: 24, height: 32)
+
+                            Text("\(qty)")
+                                .font(.barlowBold(size: 15))
+                                .foregroundColor(Color("app_black"))
+                                .frame(minWidth: 20, alignment: .center)
+
+                            Image(systemName: "plus")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(Color("text_gary"))
+                                .frame(width: 24, height: 32)
+                        }
+                        .padding(.horizontal, 8)
+                        .background(
+                            Capsule()
+                                .stroke(Color(red: 0xD8 / 255.0, green: 0xD1 / 255.0, blue: 0xC6 / 255.0), lineWidth: 1.0)
+                                .background(Capsule().fill(Color.white))
+                        )
+
+                        Text("$\(String(format: "%.2f", unitPrice)) each")
+                            .font(.barlowRegular(size: 13))
+                            .foregroundColor(Color("text_gary"))
+                    }
+                }
+
+                Spacer()
+
+                Text(String(format: "$%.2f", lineTotal))
+                    .font(.oswaldBold(size: 17))
+                    .foregroundColor(Color("app_black"))
+            }
+
+            HStack(spacing: 28) {
+                Button(action: {
+                    basketProductToEdit = product
+                    showEditPizza = true
+                }) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("EDIT")
+                            .font(.oswaldMedium(size: 14))
+                            .tracking(0.8)
+                    }
+                    .foregroundColor(Color("app_black"))
+                }
+                .buttonStyle(PlainButtonStyle())
+
+                Spacer()
+            }
+            .padding(.leading, 72)
+            .padding(.top, 2)
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.white)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: 1.2)
+                )
+                .shadow(color: Color.black.opacity(0.02), radius: 4, x: 0, y: 1)
+        )
+    }
     
     private func cartItemCard(_ item: CartItem) -> some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -555,16 +828,16 @@ struct CartView: View {
             
             // Pickup / Delivery Info Row
             HStack(spacing: 10) {
-                Image(systemName: selectedOrderType == 0 ? "bag" : "car.fill")
+                Image(systemName: resolvedOrderType == 0 ? "bag" : "car.fill")
                     .font(.system(size: 15))
                     .foregroundColor(Color("Button_red"))
                 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(selectedOrderType == 0 ? "Pickup" : "Delivery") · \(displayStoreName)")
+                    Text("\(resolvedOrderType == 0 ? "Pickup" : "Delivery") · \(displayStoreName)")
                         .font(.barlowSemiBold(size: 13.5))
                         .foregroundColor(Color("app_black"))
                     
-                    Text(selectedWhenText)
+                    Text(resolvedWhenText)
                         .font(.barlowRegular(size: 12))
                         .foregroundColor(Color("text_gary"))
                 }
@@ -587,6 +860,31 @@ struct CartView: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(Color(red: 0xFA / 255.0, green: 0xF7 / 255.0, blue: 0xF2 / 255.0))
             )
+
+            if let messages = activeBasket?.validationmessages, !messages.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(messages.enumerated()), id: \.offset) { _, msg in
+                        if let text = msg.message, !text.isEmpty {
+                            HStack(alignment: .top, spacing: 6) {
+                                Image(systemName: "info.circle.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(Color("Button_red"))
+                                    .padding(.top, 2)
+                                Text(text)
+                                    .font(.barlowRegular(size: 12))
+                                    .foregroundColor(Color("app_black"))
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(red: 0xFD / 255.0, green: 0xF2 / 255.0, blue: 0xF4 / 255.0))
+                )
+            }
             
             // Applied Reward Card (Matching Snap 1)
             if let reward = cartManager.appliedReward {
@@ -678,27 +976,53 @@ struct CartView: View {
                         .foregroundColor(Color("app_black"))
                 }
                 
-                if rewardDiscount > 0, let reward = cartManager.appliedReward {
-                    HStack {
-                        Text("Reward (\(reward.title))")
-                            .font(.barlowRegular(size: 14))
-                            .foregroundColor(Color(red: 0x3E / 255.0, green: 0x59 / 255.0, blue: 0x18 / 255.0))
-                        Spacer()
-                        Text(String(format: "-$%.2f", reward.discount))
-                            .font(.barlowMedium(size: 14))
-                            .foregroundColor(Color(red: 0x3E / 255.0, green: 0x59 / 255.0, blue: 0x18 / 255.0))
+                if activeBasket != nil {
+                    if serverDiscountAmount > 0 {
+                        HStack {
+                            Text("Discount")
+                                .font(.barlowRegular(size: 14))
+                                .foregroundColor(Color(red: 0x3E / 255.0, green: 0x59 / 255.0, blue: 0x18 / 255.0))
+                            Spacer()
+                            Text(String(format: "-$%.2f", serverDiscountAmount))
+                                .font(.barlowMedium(size: 14))
+                                .foregroundColor(Color(red: 0x3E / 255.0, green: 0x59 / 255.0, blue: 0x18 / 255.0))
+                        }
                     }
-                }
-                
-                if appliedPromoDiscount > 0, let promo = appliedPromo {
-                    HStack {
-                        Text("Discount (\(promo))")
-                            .font(.barlowRegular(size: 14))
-                            .foregroundColor(Color(red: 0x3E / 255.0, green: 0x59 / 255.0, blue: 0x18 / 255.0))
-                        Spacer()
-                        Text(String(format: "-$%.2f", appliedPromoDiscount))
-                            .font(.barlowMedium(size: 14))
-                            .foregroundColor(Color(red: 0x3E / 255.0, green: 0x59 / 255.0, blue: 0x18 / 255.0))
+
+                    if serverFeesAmount > 0 {
+                        HStack {
+                            Text("Fees")
+                                .font(.barlowRegular(size: 14))
+                                .foregroundColor(Color("app_black"))
+                            Spacer()
+                            Text(String(format: "$%.2f", serverFeesAmount))
+                                .font(.barlowMedium(size: 14))
+                                .foregroundColor(Color("app_black"))
+                        }
+                    }
+                } else {
+                    if rewardDiscount > 0, let reward = cartManager.appliedReward {
+                        HStack {
+                            Text("Reward (\(reward.title))")
+                                .font(.barlowRegular(size: 14))
+                                .foregroundColor(Color(red: 0x3E / 255.0, green: 0x59 / 255.0, blue: 0x18 / 255.0))
+                            Spacer()
+                            Text(String(format: "-$%.2f", reward.discount))
+                                .font(.barlowMedium(size: 14))
+                                .foregroundColor(Color(red: 0x3E / 255.0, green: 0x59 / 255.0, blue: 0x18 / 255.0))
+                        }
+                    }
+                    
+                    if appliedPromoDiscount > 0, let promo = appliedPromo {
+                        HStack {
+                            Text("Discount (\(promo))")
+                                .font(.barlowRegular(size: 14))
+                                .foregroundColor(Color(red: 0x3E / 255.0, green: 0x59 / 255.0, blue: 0x18 / 255.0))
+                            Spacer()
+                            Text(String(format: "-$%.2f", appliedPromoDiscount))
+                                .font(.barlowMedium(size: 14))
+                                .foregroundColor(Color(red: 0x3E / 255.0, green: 0x59 / 255.0, blue: 0x18 / 255.0))
+                        }
                     }
                 }
                 

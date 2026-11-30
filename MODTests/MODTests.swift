@@ -98,4 +98,86 @@ final class MODTests: XCTestCase {
         XCTAssertEqual(cartVM.basketItemCount, 0)
         XCTAssertNil(CartManager.shared.basketBadgeCount)
     }
+
+    func testRetrieveBasketSamplePayloadDecodesAllFields() throws {
+        let json = """
+        {
+          "id": "73d6f9c2-60cb-474c-bb36-9686bf1dea83",
+          "timewanted": "20210115 09:00",
+          "earliestreadytime": "20210115 08:50",
+          "subtotal": 18.75,
+          "minimumsubtotal": 10,
+          "salestax": 2,
+          "taxes": [{ "label": "Sales Tax", "tax": 1.25 }],
+          "taxexemption": {
+            "taxexemptaccountid": "4c334d0a-6df3-464f-820d-0b2f59c47d2c",
+            "taxexemptaccountidentifier": "myaccount"
+          },
+          "suggestedtipamount": 4.32,
+          "suggestedtippercentage": 23,
+          "suggestedtips": [{ "default": true, "value": 23 }],
+          "discount": 4,
+          "total": 21.75,
+          "tip": 2,
+          "coupon": { "couponcode": "Take20", "description": "Take 20% off order" },
+          "coupons": [{ "couponcode": "Take20", "description": "Take 20% off order" }],
+          "coupondiscount": 1.5,
+          "vendorid": 59017735014459900,
+          "vendoronline": true,
+          "deliverymode": "pickup",
+          "isupsellenabled": true,
+          "wasupsold": true,
+          "customerhandoffcharge": 1.95,
+          "leadtimeestimateminutes": 12,
+          "timemode": "asap",
+          "mode": "orderahead",
+          "fees": [{ "amount": 0.75, "description": "Service fee", "note": "Necessary service fee" }],
+          "totalfees": 3.25,
+          "validationmessages": [{ "key": "HANDOFF_MODE_WARNING", "message": "Warning", "category": "Error" }],
+          "allowsmsorderupdates": true,
+          "allowstip": true,
+          "discounts": [{ "description": "Customer appreciation", "amount": 2.25, "type": "Loyalty" }],
+          "products": [
+            {
+              "chainproductid": 82996139003991250,
+              "id": 97670717649495040,
+              "productId": 26041706236895070,
+              "name": "PB&J Sandwich",
+              "quantity": 1,
+              "basecost": 1.5,
+              "totalcost": 1.95,
+              "specialinstructions": "Please cut off crusts.",
+              "customdata": null,
+              "recipient": "Ron Idaho",
+              "choices": [
+                {
+                  "chainchoiceid": 43348876725087560,
+                  "id": 70655755625299210,
+                  "optionid": 21491918858711036,
+                  "name": "Small",
+                  "metric": 1,
+                  "indent": 2,
+                  "cost": 0.25,
+                  "quantity": 1,
+                  "customfields": [{ "fieldid": 29634577246980804, "value": "Congratulations Ron!" }]
+                }
+              ],
+              "source": "smart-cross-sell-product"
+            }
+          ]
+        }
+        """
+
+        let data = try XCTUnwrap(json.data(using: .utf8))
+        let basket = try JSONDecoder().decode(CreateBasketResponse.self, from: data)
+
+        XCTAssertEqual(basket.id, "73d6f9c2-60cb-474c-bb36-9686bf1dea83")
+        XCTAssertEqual(basket.vendorid, 59017735014459900)
+        XCTAssertEqual(basket.subtotal, 18.75)
+        XCTAssertEqual(basket.total, 21.75)
+        XCTAssertEqual(basket.products?.count, 1)
+        XCTAssertEqual(basket.products?.first?.id, 97670717649495040)
+        XCTAssertEqual(basket.products?.first?.choices?.first?.name, "Small")
+        XCTAssertEqual(LSAPIEndpoints.retrieveBasket(basketId: "abc-123"), "baskets/abc-123")
+    }
 }

@@ -70,6 +70,10 @@ extension TabBarVC {
 
         setUPTabBar()
         setupPersistentFloatingCartBar()
+
+        Task { @MainActor in
+            await CartViewModel.shared.restoreSavedBasketIfNeeded()
+        }
         
         NotificationCenter.default.addObserver(forName: .selectMenuTabWithCategory, object: nil, queue: .main) { [weak self] _ in
             self?.selectedIndex = 1

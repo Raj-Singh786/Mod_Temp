@@ -84,4 +84,45 @@ struct BasketProductCustomFieldRequest: Encodable {
     }
 }
 
+// MARK: - Update Single Product in Basket Request
+
+struct UpdateProductInBasketRequest: Encodable {
+
+    let productId: Int64
+    let quantity: Int
+    var options: String
+    var specialInstructions: String?
+    var recipient: String?
+    var customData: String?
+    var choiceCustomFields: [BasketChoiceCustomFieldRequest]?
+
+    enum CodingKeys: String, CodingKey {
+        case productId = "productid"
+        case quantity
+        case options
+        case specialInstructions = "specialinstructions"
+        case recipient
+        case customData = "customdata"
+        case choiceCustomFields = "choicecustomfields"
+    }
+
+    init(
+        productId: Int64,
+        quantity: Int,
+        options: String = "",
+        specialInstructions: String? = nil,
+        recipient: String? = nil,
+        customData: String? = nil,
+        choiceCustomFields: [BasketChoiceCustomFieldRequest]? = nil
+    ) {
+        self.productId = productId
+        self.quantity = quantity
+        self.options = options
+        self.specialInstructions = specialInstructions
+        self.recipient = recipient
+        self.customData = customData
+        self.choiceCustomFields = choiceCustomFields
+    }
+}
+
 
