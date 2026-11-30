@@ -219,4 +219,32 @@ final class MODTests: XCTestCase {
             "baskets/guid-1/products/97670717649495040"
         )
     }
+
+    @MainActor
+    func testRemoveProductEndpointAndEmptyBasketBadgeReset() throws {
+        XCTAssertEqual(
+            LSAPIEndpoints.removeProductFromBasket(basketId: "73d6f9c2-60cb-474c-bb36-9686bf1dea83", basketProductId: 78067232800643780),
+            "baskets/73d6f9c2-60cb-474c-bb36-9686bf1dea83/products/78067232800643780"
+        )
+
+        let emptyProductsJson = """
+        {
+          "id": "73d6f9c2-60cb-474c-bb36-9686bf1dea83",
+          "vendorid": 59017735014459900,
+          "subtotal": 0,
+          "total": 0,
+          "products": []
+        }
+        """
+        let data = try XCTUnwrap(emptyProductsJson.data(using: .utf8))
+        let response = try JSONDecoder().decode(CreateBasketResponse.self, from: data)
+
+        let cartVM = CartViewModel.shared
+        cartVM.createdBasket = response
+
+        XCTAssertEqual(cartVM.basketItemCount, 0)
+        XCTAssertEqual(CartManager.shared.totalItemCount, 0)
+
+        cartVM.clearSavedBasket()
+    }
 }

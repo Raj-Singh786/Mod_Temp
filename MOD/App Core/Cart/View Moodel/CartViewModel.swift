@@ -30,8 +30,15 @@ final class CartViewModel: ObservableObject {
     @Published var updatingBasketProductIds: Set<Int64> = []
     @Published var updateProductErrorMessage: String?
 
+    @Published var removingBasketProductIds: Set<Int64> = []
+    @Published var removeProductErrorMessage: String?
+
     var isUpdatingProductInBasket: Bool {
         !updatingBasketProductIds.isEmpty
+    }
+
+    var isRemovingProductFromBasket: Bool {
+        !removingBasketProductIds.isEmpty
     }
 
     /// Total item count derived from the sum of product quantities in `createdBasket`.
@@ -47,6 +54,8 @@ final class CartViewModel: ObservableObject {
         retrieveBasketErrorMessage = nil
         updateProductErrorMessage = nil
         updatingBasketProductIds.removeAll()
+        removeProductErrorMessage = nil
+        removingBasketProductIds.removeAll()
     }
 
 
@@ -266,6 +275,74 @@ final class CartViewModel: ObservableObject {
         } catch {
             updateProductErrorMessage = error.localizedDescription
             LSLogger.error("Update Basket Product API Error: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Remove Single Product From Basket API
+
+    func removeProductFromBasket(
+        basketId: String,
+        basketProductId: Int64
+    ) async {
+        guard !removingBasketProductIds.contains(basketProductId),
+              !updatingBasketProductIds.contains(basketProductId) else { return }
+
+        let trimmedBasketId = basketId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedBasketId.isEmpty else {
+            removeProductErrorMessage = "Invalid basket ID."
+            return
+        }
+
+        guard basketProductId > 0 else {
+            removeProductErrorMessage = "Invalid basket product ID."
+            return
+        }
+
+        removingBasketProductIds.insert(basketProductId)
+        removeProductErrorMessage = nil
+
+        defer {
+            removingBasketProductIds.remove(basketProductId)
+        }
+
+        do {
+            let response: CreateBasketResponse =
+                try await LSNetworkManager.shared.delete(
+                    LSAPIEndpoints.removeProductFromBasket(
+                        basketId: trimmedBasketId,
+                        basketProductId: basketProductId
+                    ),
+                    parameters: nil,
+                    apiType: .olo
+                )
+
+            guard !Task.isCancelled else { return }
+
+            createdBasket = response
+            removeProductErrorMessage = nil
+
+            LSLogger.info(
+                """
+                Basket Product Removed Successfully:
+                Basket ID: \(response.id ?? "N/A")
+                Removed Basket Product ID: \(basketProductId)
+                Remaining Products: \(response.products?.count ?? 0)
+                Total: \(response.total ?? 0)
+                """
+            )
+        } catch is CancellationError {
+            return
+        } catch let error as LSNetworkError {
+            removeProductErrorMessage = error.customerDisplayMessage
+            LSLogger.error(
+                "Remove Basket Product API Error: status=\(error.statusCode.map(String.init) ?? "n/a"), OLO num=\(error.oloErrorNumber.map(String.init) ?? "none")"
+            )
+        } catch is URLError {
+            removeProductErrorMessage = "Please check your internet connection."
+            LSLogger.error("Remove Basket Product API Error: offline")
+        } catch {
+            removeProductErrorMessage = error.localizedDescription
+            LSLogger.error("Remove Basket Product API Error: \(error.localizedDescription)")
         }
     }
     

@@ -78,6 +78,10 @@ struct LSAPIEndpoints {
     static func updateProductInBasket(basketId: String, basketProductId: Int64) -> String {
         return "baskets/\(basketId)/products/\(basketProductId)"
     }
+
+    static func removeProductFromBasket(basketId: String, basketProductId: Int64) -> String {
+        return "baskets/\(basketId)/products/\(basketProductId)"
+    }
     
     
 }

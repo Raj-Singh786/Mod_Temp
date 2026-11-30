@@ -219,15 +219,20 @@ struct CartView: View {
         return mapped.isEmpty ? nil : mapped
     }
 
+    private func resolvedActiveBasketId() -> String? {
+        let activeId = activeBasket?.id?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let activeId, !activeId.isEmpty {
+            return activeId
+        }
+        let savedRecord = SavedBasketStore.shared.loadRecord()
+        return savedRecord.flatMap { SavedBasketStore.shared.validBasketId(for: $0.vendorId) }
+    }
+
     private func updateBasketProductQuantity(_ product: BasketProduct, newQuantity: Int) {
         guard newQuantity > 0,
               let basketProductId = product.id, basketProductId > 0,
-              let menuProductId = product.productId, menuProductId > 0 else { return }
-
-        let activeId = activeBasket?.id?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let savedRecord = SavedBasketStore.shared.loadRecord()
-        let fallbackId = savedRecord.flatMap { SavedBasketStore.shared.validBasketId(for: $0.vendorId) }
-        guard let basketId = (activeId?.isEmpty == false ? activeId : fallbackId) else { return }
+              let menuProductId = product.productId, menuProductId > 0,
+              let basketId = resolvedActiveBasketId() else { return }
 
         let optionsString = selectedChoiceIds(for: product).map(String.init).joined(separator: ",")
         let request = UpdateProductInBasketRequest(
@@ -247,6 +252,22 @@ struct CartView: View {
                 request: request
             )
             if let errorMsg = cartViewModel.updateProductErrorMessage {
+                updateErrorAlertMessage = errorMsg
+                showUpdateErrorAlert = true
+            }
+        }
+    }
+
+    private func removeBasketProduct(_ product: BasketProduct) {
+        guard let basketProductId = product.id, basketProductId > 0,
+              let basketId = resolvedActiveBasketId() else { return }
+
+        Task {
+            await cartViewModel.removeProductFromBasket(
+                basketId: basketId,
+                basketProductId: basketProductId
+            )
+            if let errorMsg = cartViewModel.removeProductErrorMessage {
                 updateErrorAlertMessage = errorMsg
                 showUpdateErrorAlert = true
             }
@@ -536,8 +557,9 @@ struct CartView: View {
         let imageAsset = (product.name ?? "").uppercased().contains("SALAD") ? "salad" : "PizzaOn"
         let basketProductId = product.id
         let isUpdatingThisRow = basketProductId.map { cartViewModel.updatingBasketProductIds.contains($0) } ?? false
-        let canDecrement = qty > 1 && !isUpdatingThisRow && basketProductId != nil
-        let canIncrement = !isUpdatingThisRow && basketProductId != nil
+        let isRemovingThisRow = basketProductId.map { cartViewModel.removingBasketProductIds.contains($0) } ?? false
+        let isBusyThisRow = isUpdatingThisRow || isRemovingThisRow
+        let canModifyRow = !isBusyThisRow && basketProductId != nil
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
@@ -577,18 +599,22 @@ struct CartView: View {
                     HStack(spacing: 10) {
                         HStack(spacing: 8) {
                             Button(action: {
-                                updateBasketProductQuantity(product, newQuantity: qty - 1)
+                                if qty > 1 {
+                                    updateBasketProductQuantity(product, newQuantity: qty - 1)
+                                } else {
+                                    removeBasketProduct(product)
+                                }
                             }) {
                                 Image(systemName: "minus")
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(canDecrement ? Color("app_black") : Color("text_gary"))
+                                    .foregroundColor(canModifyRow ? Color("app_black") : Color("text_gary"))
                                     .frame(width: 24, height: 32)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(PlainButtonStyle())
-                            .disabled(!canDecrement)
+                            .disabled(!canModifyRow)
 
-                            if isUpdatingThisRow {
+                            if isBusyThisRow {
                                 ProgressView()
                                     .scaleEffect(0.75)
                                     .frame(minWidth: 20, alignment: .center)
@@ -604,12 +630,12 @@ struct CartView: View {
                             }) {
                                 Image(systemName: "plus")
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(canIncrement ? Color("app_black") : Color("text_gary"))
+                                    .foregroundColor(canModifyRow ? Color("app_black") : Color("text_gary"))
                                     .frame(width: 24, height: 32)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(PlainButtonStyle())
-                            .disabled(!canIncrement)
+                            .disabled(!canModifyRow)
                         }
                         .padding(.horizontal, 8)
                         .background(
@@ -643,10 +669,30 @@ struct CartView: View {
                             .font(.oswaldMedium(size: 14))
                             .tracking(0.8)
                     }
-                    .foregroundColor(isUpdatingThisRow ? Color("text_gary") : Color("app_black"))
+                    .foregroundColor(canModifyRow ? Color("app_black") : Color("text_gary"))
                 }
                 .buttonStyle(PlainButtonStyle())
-                .disabled(isUpdatingThisRow || basketProductId == nil)
+                .disabled(!canModifyRow)
+
+                Button(action: {
+                    removeBasketProduct(product)
+                }) {
+                    HStack(spacing: 6) {
+                        if isRemovingThisRow {
+                            ProgressView()
+                                .scaleEffect(0.75)
+                        } else {
+                            Image(systemName: "trash")
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        Text(isRemovingThisRow ? "REMOVING..." : "REMOVE")
+                            .font(.oswaldMedium(size: 14))
+                            .tracking(0.8)
+                    }
+                    .foregroundColor(canModifyRow ? Color("Button_red") : Color("text_gary"))
+                }
+                .buttonStyle(PlainButtonStyle())
+                .disabled(!canModifyRow)
 
                 Spacer()
             }
