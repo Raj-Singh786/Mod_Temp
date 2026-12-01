@@ -728,12 +728,17 @@ final class CartViewModel: ObservableObject {
             addingCrossSellItemIds.remove(item.id)
         }
 
+        let trimmedSource = item.source?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasSource = trimmedSource?.isEmpty == false
+
+        // Per OLO Personalization docs, if `source` is provided (e.g. "smart-cross-sell-product"),
+        // omit `isupsell` so OLO preserves that source instead of overwriting with legacy "cross-sell-product".
         let request = AddProductToBasketRequest(
             productId: item.id,
             quantity: 1,
             options: "",
-            isUpsell: true,
-            source: item.source
+            isUpsell: hasSource ? nil : true,
+            source: hasSource ? trimmedSource : nil
         )
 
         await addProductToBasket(basketId: basketId, request: request)

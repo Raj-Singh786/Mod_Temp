@@ -369,4 +369,38 @@ final class MODTests: XCTestCase {
 
         cartVM.clearSavedBasket()
     }
+
+    func testAddCrossSellViaSingleProductRequestUsesNonDeprecatedEndpoint() throws {
+        XCTAssertEqual(
+            LSAPIEndpoints.addProductToBasket(basketId: "73d6f9c2-60cb-474c-bb36-9686bf1dea83"),
+            "baskets/73d6f9c2-60cb-474c-bb36-9686bf1dea83/products"
+        )
+
+        let withSource = AddProductToBasketRequest(
+            productId: 41845400937822440,
+            quantity: 1,
+            options: "",
+            isUpsell: nil,
+            source: "smart-cross-sell-product"
+        )
+        let sourceData = try JSONEncoder().encode(withSource)
+        let sourceJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: sourceData) as? [String: Any])
+        XCTAssertEqual(sourceJSON["productid"] as? Int64, 41845400937822440)
+        XCTAssertEqual(sourceJSON["quantity"] as? Int, 1)
+        XCTAssertEqual(sourceJSON["options"] as? String, "")
+        XCTAssertEqual(sourceJSON["source"] as? String, "smart-cross-sell-product")
+        XCTAssertNil(sourceJSON["isupsell"])
+
+        let withoutSource = AddProductToBasketRequest(
+            productId: 92055396838269280,
+            quantity: 1,
+            options: "",
+            isUpsell: true,
+            source: nil
+        )
+        let upsellData = try JSONEncoder().encode(withoutSource)
+        let upsellJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: upsellData) as? [String: Any])
+        XCTAssertEqual(upsellJSON["isupsell"] as? Bool, true)
+        XCTAssertNil(upsellJSON["source"])
+    }
 }
