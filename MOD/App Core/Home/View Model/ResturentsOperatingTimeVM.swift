@@ -239,6 +239,8 @@ enum RestaurantOperatingHoursProcessor {
 @MainActor
 final class RestaurantOperatingHoursViewModel: ObservableObject {
 
+    static let shared = RestaurantOperatingHoursViewModel()
+
     // MARK: - Published Properties
 
     @Published var restaurantCalendars: [RestaurantCalendar] = []
@@ -250,6 +252,11 @@ final class RestaurantOperatingHoursViewModel: ObservableObject {
     @Published private(set) var loadedRestaurantId: Int64?
     @Published private(set) var loadedFromDate: String?
     @Published private(set) var loadedToDate: String?
+
+    @Published var leadTimesByRestaurantId: [Int64: Int?] = [:]
+    @Published var leadTimeErrorsByRestaurantId: [Int64: String] = [:]
+    @Published var isLoadingLeadTimes = false
+    @Published var leadTimesErrorMessage: String?
 
     private var loadedDateKeyByRestaurantId: [Int64: String] = [:]
     private var latestRequestID: UUID?
@@ -503,6 +510,108 @@ final class RestaurantOperatingHoursViewModel: ObservableObject {
             for: date,
             in: storeTZ
         )
+    }
+
+    // MARK: - Fetch Estimated Lead Times (ASAP)
+
+    func fetchEstimatedLeadTimes(for stores: [OrderStoreItem]) async {
+        var vendorIds: [Int64] = []
+        for store in stores {
+            if let restaurantId = Int64(store.id.trimmingCharacters(in: .whitespacesAndNewlines)),
+               restaurantId > 0 {
+                vendorIds.append(restaurantId)
+            }
+        }
+        await fetchEstimatedLeadTimes(vendorIds: vendorIds)
+    }
+
+    func fetchEstimatedLeadTimes(for restaurants: [Restaurant]) async {
+        var vendorIds: [Int64] = []
+        for restaurant in restaurants {
+            if let rawId = restaurant.id, rawId > 0 {
+                vendorIds.append(Int64(rawId))
+            }
+        }
+        await fetchEstimatedLeadTimes(vendorIds: vendorIds)
+    }
+
+    func fetchEstimatedLeadTimes(vendorIds: [Int64]) async {
+        var seen = Set<Int64>()
+        let uniqueIds = vendorIds.filter { $0 > 0 && seen.insert($0).inserted }
+        guard !uniqueIds.isEmpty else { return }
+        guard !isLoadingLeadTimes else { return }
+
+        isLoadingLeadTimes = true
+        leadTimesErrorMessage = nil
+
+        defer {
+            isLoadingLeadTimes = false
+        }
+
+        // OLO accepts 1...100 vendorids per request
+        let batchSize = 100
+        var startIndex = 0
+
+        while startIndex < uniqueIds.count {
+            let endIndex = min(startIndex + batchSize, uniqueIds.count)
+            let batch = Array(uniqueIds[startIndex..<endIndex])
+            startIndex = endIndex
+
+            do {
+                let requestBody = EstimatedLeadTimesRequest(vendorIds: batch)
+                let response: EstimatedLeadTimesResponse =
+                    try await LSNetworkManager.shared.post(
+                        LSAPIEndpoints.getEstimatedLeadTimes(),
+                        body: requestBody,
+                        parameters: nil,
+                        apiType: .olo,
+                        requiresAuth: false
+                    )
+
+                guard !Task.isCancelled else { return }
+
+                for entry in response.leadtimes {
+                    leadTimesByRestaurantId[entry.vendorid] = entry.totalminutes
+                    leadTimeErrorsByRestaurantId.removeValue(forKey: entry.vendorid)
+                }
+
+                for err in response.errors {
+                    if let errVendorId = err.vendorid {
+                        let msg = err.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Lead time unavailable."
+                        leadTimeErrorsByRestaurantId[errVendorId] = msg
+                    }
+                }
+
+                LSLogger.info(
+                    "Estimated lead times fetched: quotes=\(response.leadtimes.count), partialErrors=\(response.errors.count)"
+                )
+            } catch is CancellationError {
+                return
+            } catch let error as LSNetworkError {
+                leadTimesErrorMessage = error.customerDisplayMessage
+                LSLogger.error(
+                    "Lead Times API Error: status=\(error.statusCode.map(String.init) ?? "n/a"), OLO num=\(error.oloErrorNumber.map(String.init) ?? "none")"
+                )
+            } catch is URLError {
+                leadTimesErrorMessage = "Please check your internet connection."
+                LSLogger.error("Lead Times API Error: offline")
+            } catch {
+                leadTimesErrorMessage = error.localizedDescription
+                LSLogger.error("Lead Times API Error: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func estimatedLeadTimeMinutes(for restaurantId: Int64) -> Int? {
+        guard let stored = leadTimesByRestaurantId[restaurantId],
+              let minutes = stored, minutes > 0 else {
+            return nil
+        }
+        return minutes
+    }
+
+    func hasLeadTimeQuote(for restaurantId: Int64) -> Bool {
+        leadTimesByRestaurantId[restaurantId] != nil
     }
 
     // MARK: - Date Validation

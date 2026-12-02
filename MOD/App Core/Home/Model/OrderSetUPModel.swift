@@ -82,3 +82,48 @@ struct RestaurantCalendarRange: Codable, Equatable {
         self.weekday = try container.decodeIfPresent(String.self, forKey: .weekday) ?? ""
     }
 }
+
+// MARK: - Estimated Lead Times Request & Response
+
+struct EstimatedLeadTimesRequest: Encodable {
+    let vendorIds: [Int64]
+
+    enum CodingKeys: String, CodingKey {
+        case vendorIds = "vendorids"
+    }
+}
+
+struct EstimatedLeadTimesResponse: Codable, Equatable {
+    let leadtimes: [RestaurantLeadTime]
+    let errors: [RestaurantLeadTimeError]
+
+    enum CodingKeys: String, CodingKey {
+        case leadtimes
+        case errors
+    }
+
+    init(
+        leadtimes: [RestaurantLeadTime] = [],
+        errors: [RestaurantLeadTimeError] = []
+    ) {
+        self.leadtimes = leadtimes
+        self.errors = errors
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.leadtimes = try container.decodeIfPresent([RestaurantLeadTime].self, forKey: .leadtimes) ?? []
+        self.errors = try container.decodeIfPresent([RestaurantLeadTimeError].self, forKey: .errors) ?? []
+    }
+}
+
+struct RestaurantLeadTime: Codable, Equatable {
+    let vendorid: Int64
+    let totalminutes: Int?
+}
+
+struct RestaurantLeadTimeError: Codable, Equatable {
+    let vendorid: Int64?
+    let num: Int?
+    let message: String?
+}

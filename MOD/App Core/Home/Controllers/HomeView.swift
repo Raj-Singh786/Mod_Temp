@@ -44,6 +44,7 @@ struct HomeView: View {
     // MARK: - Dependencies
     
     @ObservedObject private var locationManager = LSLocationManager.shared
+    @ObservedObject private var operatingHoursVM = RestaurantOperatingHoursViewModel.shared
     
     // MARK: - State
     
@@ -70,6 +71,34 @@ struct HomeView: View {
     
     // MARK: - Computed Display Helpers
     
+    private var activeVendorId: Int64? {
+        selectedStoreId.flatMap(Int64.init)
+            ?? viewModel.selectedRestaurantId.map(Int64.init)
+            ?? viewModel.nearestRestaurant?.id.map(Int64.init)
+    }
+
+    private var livePickupASAPText: String {
+        if let vendorId = activeVendorId {
+            if let mins = operatingHoursVM.estimatedLeadTimeMinutes(for: vendorId) {
+                return "ASAP · ~\(mins) min"
+            }
+            if operatingHoursVM.hasLeadTimeQuote(for: vendorId) {
+                return "ASAP unavailable"
+            }
+        }
+        return "ASAP · ~15 min"
+    }
+
+    private var liveDeliveryASAPText: String {
+        let canDeliver = viewModel.selectedRestaurant?.candeliver == true
+        if canDeliver,
+           let vendorId = activeVendorId,
+           let mins = operatingHoursVM.estimatedLeadTimeMinutes(for: vendorId) {
+            return "ASAP · ~\(mins) min"
+        }
+        return "ASAP unavailable"
+    }
+
     private var displayedStoreName: String {
         if !selectedStoreName.isEmpty {
             return selectedStoreName
@@ -143,7 +172,7 @@ struct HomeView: View {
                 currentStoreName: selectedStoreName,
                 currentDeliveryAddress: deliveryAddress,
                 currentPickupOption: selectedPickupOption,
-                currentWhenText: orderSetupInitialTab == 0 ? (isPickupScheduled ? pickupWhenText : "ASAP · ~15 min") : (isDeliveryScheduled ? deliveryWhenText : "ASAP unavailable"),
+                currentWhenText: orderSetupInitialTab == 0 ? (isPickupScheduled ? pickupWhenText : livePickupASAPText) : (isDeliveryScheduled ? deliveryWhenText : liveDeliveryASAPText),
                 storesList: viewModel.orderStoreItems(userLocation: locationManager.location),
                 isLoadingStores: viewModel.isLoading,
                 onStoreChange: { store, newOrderType in
@@ -305,6 +334,11 @@ struct HomeView: View {
             )
         }
         .onReceive(viewModel.$nearbyResturants) { restaurants in
+            if !restaurants.isEmpty {
+                Task {
+                    await operatingHoursVM.fetchEstimatedLeadTimes(for: restaurants)
+                }
+            }
             guard let nearest = restaurants.first else { return }
             let hasCurrentSelection = selectedStoreId.flatMap(Int.init).map { selId in
                 restaurants.contains(where: { $0.id == selId })
@@ -678,7 +712,7 @@ struct HomeView: View {
                             Text("When")
                                 .font(.barlowRegular(size: 12))
                                 .foregroundColor(Color("text_gary"))
-                            Text(isPickupScheduled ? pickupWhenText : "ASAP · ~15 min")
+                            Text(isPickupScheduled ? pickupWhenText : livePickupASAPText)
                                 .font(.barlowBold(size: 15))
                                 .foregroundColor(Color("app_black"))
                             if isPickupScheduled {
@@ -788,12 +822,19 @@ struct HomeView: View {
                             Text("When")
                                 .font(.barlowRegular(size: 12))
                                 .foregroundColor(Color("text_gary"))
-                            Text(isDeliveryScheduled ? deliveryWhenText : "ASAP unavailable")
+                            let effectiveDeliveryWhen = isDeliveryScheduled ? deliveryWhenText : liveDeliveryASAPText
+                            Text(effectiveDeliveryWhen)
                                 .font(.barlowBold(size: 15))
                                 .foregroundColor(Color("app_black"))
-                            Text(isDeliveryScheduled ? "Scheduled delivery" : "Schedule for later")
-                                .font(.barlowMedium(size: 12))
-                                .foregroundColor(Color(red: 0x9E / 255.0, green: 0x66 / 255.0, blue: 0x22 / 255.0))
+                            if isDeliveryScheduled {
+                                Text("Scheduled delivery")
+                                    .font(.barlowMedium(size: 12))
+                                    .foregroundColor(Color(red: 0x9E / 255.0, green: 0x66 / 255.0, blue: 0x22 / 255.0))
+                            } else if liveDeliveryASAPText == "ASAP unavailable" {
+                                Text("Schedule for later")
+                                    .font(.barlowMedium(size: 12))
+                                    .foregroundColor(Color(red: 0x9E / 255.0, green: 0x66 / 255.0, blue: 0x22 / 255.0))
+                            }
                         }
                         
                         Spacer()

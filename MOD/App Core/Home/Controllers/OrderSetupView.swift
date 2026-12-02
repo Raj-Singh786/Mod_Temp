@@ -107,7 +107,7 @@ struct OrderSetupView: View {
     // MARK: - State
     
     @ObservedObject private var homeViewModel = HomeViewModel.shared
-    @StateObject private var operatingHoursVM = RestaurantOperatingHoursViewModel()
+    @ObservedObject private var operatingHoursVM = RestaurantOperatingHoursViewModel.shared
     @State private var selectedOrderType: Int = 0 // 0: Pickup, 1: Delivery
     @State private var searchZipCode: String = ""
     @State private var selectedStoreId: String = ""
@@ -480,7 +480,9 @@ struct OrderSetupView: View {
         }
         .task(id: allStoresFetchKey) {
             guard !stores.isEmpty else { return }
-            await operatingHoursVM.fetchAllOperatingHours(for: stores, date: Date())
+            async let hoursTask: Void = operatingHoursVM.fetchAllOperatingHours(for: stores, date: Date())
+            async let leadTimesTask: Void = operatingHoursVM.fetchEstimatedLeadTimes(for: stores)
+            _ = await (hoursTask, leadTimesTask)
             if let restaurantId = Int64(selectedStoreId), restaurantId > 0 {
                 await operatingHoursVM.fetchOperatingHours(
                     for: restaurantId,
@@ -968,10 +970,26 @@ struct OrderSetupView: View {
                                     .fill(Color(red: 0xF6 / 255.0, green: 0xF1 / 255.0, blue: 0xE7 / 255.0))
                             )
                         
-                        // Prep time
-                        Text(store.prepTimeText)
-                            .font(.barlowRegular(size: 11.5))
-                            .foregroundColor(Color("text_gary"))
+                        // Prep / ASAP Lead Time
+                        if let storeIdInt,
+                           let leadMinutes = operatingHoursVM.estimatedLeadTimeMinutes(for: storeIdInt) {
+                            Text("ASAP ~\(leadMinutes) min")
+                                .font(.barlowSemiBold(size: 11.5))
+                                .foregroundColor(Color("kale_green"))
+                        } else if let storeIdInt,
+                                  operatingHoursVM.hasLeadTimeQuote(for: storeIdInt) {
+                            Text("ASAP unavailable")
+                                .font(.barlowRegular(size: 11.5))
+                                .foregroundColor(Color("text_gary"))
+                        } else if operatingHoursVM.isLoadingLeadTimes {
+                            Text("Checking ASAP...")
+                                .font(.barlowRegular(size: 11.5))
+                                .foregroundColor(Color("text_gary"))
+                        } else {
+                            Text(store.prepTimeText)
+                                .font(.barlowRegular(size: 11.5))
+                                .foregroundColor(Color("text_gary"))
+                        }
                     }
                     .padding(.top, 2)
                     
@@ -1334,6 +1352,28 @@ struct OrderSetupView: View {
                     
                     VStack(alignment: .leading, spacing: 4) {
                         let isASAPOpen = hasLoadedHoursForToday && todayOperatingHours.isOpen(at: Date())
+                        let selectedLeadMinutes = Int64(selectedStoreId).flatMap {
+                            operatingHoursVM.estimatedLeadTimeMinutes(for: $0)
+                        }
+                        let hasLeadQuote = Int64(selectedStoreId).map {
+                            operatingHoursVM.hasLeadTimeQuote(for: $0)
+                        } ?? false
+                        let asapDetailText: String = {
+                            if isASAPOpen {
+                                if let selectedLeadMinutes {
+                                    return "Ready in ~\(selectedLeadMinutes) min · \(todayOperatingHours.formattedHoursText)"
+                                }
+                                if hasLeadQuote {
+                                    return "ASAP quote unavailable · \(todayOperatingHours.formattedHoursText)"
+                                }
+                                return "Ready in ~15 min · \(todayOperatingHours.formattedHoursText)"
+                            }
+                            if hasLoadedHoursForToday && todayOperatingHours.isClosed {
+                                return "Closed today."
+                            }
+                            return "Outside ASAP ordering hours."
+                        }()
+
                         HStack(spacing: 8) {
                             Text("ASAP")
                                 .font(.barlowBold(size: 15.5))
@@ -1350,13 +1390,7 @@ struct OrderSetupView: View {
                                 )
                         }
                         
-                        Text(
-                            isASAPOpen
-                                ? "Ready in ~15 min · \(todayOperatingHours.formattedHoursText)"
-                                : (hasLoadedHoursForToday && todayOperatingHours.isClosed
-                                    ? "Closed today."
-                                    : "Outside ASAP ordering hours.")
-                        )
+                        Text(asapDetailText)
                         .font(.barlowRegular(size: 12.5))
                         .foregroundColor(Color("text_gary"))
                     }
@@ -1598,6 +1632,8 @@ struct OrderSetupView: View {
                 let chosenWhen: String
                 if selectedWhenOption == 1 {
                     chosenWhen = "\(selectedDay) · \(selectedPickupTime)"
+                } else if let leadMinutes = Int64(chosenStoreId).flatMap({ operatingHoursVM.estimatedLeadTimeMinutes(for: $0) }) {
+                    chosenWhen = "ASAP · ~\(leadMinutes) min"
                 } else {
                     chosenWhen = selectedOrderType == 0 ? "ASAP · ~15 min" : "ASAP unavailable"
                 }

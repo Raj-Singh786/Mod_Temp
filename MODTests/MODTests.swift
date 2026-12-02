@@ -403,4 +403,50 @@ final class MODTests: XCTestCase {
         XCTAssertEqual(upsellJSON["isupsell"] as? Bool, true)
         XCTAssertNil(upsellJSON["source"])
     }
+
+    @MainActor
+    func testEstimatedLeadTimesEncodingDecodingAndViewModelHelpers() throws {
+        XCTAssertEqual(
+            LSAPIEndpoints.getEstimatedLeadTimes(),
+            "restaurants/capacity/leadtimes"
+        )
+
+        let request = EstimatedLeadTimesRequest(vendorIds: [74424628955150850, 97262790679055740])
+        let requestData = try JSONEncoder().encode(request)
+        let requestJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: requestData) as? [String: Any])
+        let vendorIds = try XCTUnwrap(requestJSON["vendorids"] as? [Int64])
+        XCTAssertEqual(vendorIds, [74424628955150850, 97262790679055740])
+
+        let responseJSON = """
+        {
+          "leadtimes": [
+            { "vendorid": 97262790679055740, "totalminutes": 15 },
+            { "vendorid": 12345, "totalminutes": null }
+          ],
+          "errors": [
+            { "vendorid": 81494402666320560, "num": 200, "message": "Restaurant not found." }
+          ]
+        }
+        """
+        let responseData = try XCTUnwrap(responseJSON.data(using: .utf8))
+        let decoded = try JSONDecoder().decode(EstimatedLeadTimesResponse.self, from: responseData)
+
+        XCTAssertEqual(decoded.leadtimes.count, 2)
+        XCTAssertEqual(decoded.leadtimes.first?.vendorid, 97262790679055740)
+        XCTAssertEqual(decoded.leadtimes.first?.totalminutes, 15)
+        XCTAssertNil(decoded.leadtimes.last?.totalminutes)
+        XCTAssertEqual(decoded.errors.count, 1)
+        XCTAssertEqual(decoded.errors.first?.vendorid, 81494402666320560)
+        XCTAssertEqual(decoded.errors.first?.message, "Restaurant not found.")
+
+        let vm = RestaurantOperatingHoursViewModel()
+        for entry in decoded.leadtimes {
+            vm.leadTimesByRestaurantId[entry.vendorid] = entry.totalminutes
+        }
+        XCTAssertEqual(vm.estimatedLeadTimeMinutes(for: 97262790679055740), 15)
+        XCTAssertTrue(vm.hasLeadTimeQuote(for: 97262790679055740))
+        XCTAssertNil(vm.estimatedLeadTimeMinutes(for: 12345))
+        XCTAssertTrue(vm.hasLeadTimeQuote(for: 12345))
+        XCTAssertFalse(vm.hasLeadTimeQuote(for: 99999))
+    }
 }
