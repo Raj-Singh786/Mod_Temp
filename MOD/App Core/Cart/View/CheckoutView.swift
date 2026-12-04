@@ -101,6 +101,7 @@ struct CheckoutView: View {
     @ObservedObject private var cartManager = CartManager.shared
     @ObservedObject private var cartViewModel = CartViewModel.shared
     @ObservedObject private var homeViewModel = HomeViewModel.shared
+    @ObservedObject private var operatingHoursVM = RestaurantOperatingHoursViewModel.shared
     @ObservedObject private var accountManager = AccountSheetManager.shared
     @ObservedObject private var walletManager = WalletManager.shared
     
@@ -121,11 +122,16 @@ struct CheckoutView: View {
     @State private var email: String = ""
     @State private var phone: String = ""
     
-    // Pickup
+    // Pickup & Order Time
     @State private var storeName: String = "Capitol Hill · 1302 19th Ave"
     @State private var storeCityZip: String = "Seattle, WA 98122"
     @State private var selectedPickup: CheckoutPickupOption = .inStore
     @State private var showStoreSetupSheet: Bool = false
+    @State private var selectedWhenOption: Int = 0 // 0: ASAP, 1: Schedule for later
+    @State private var selectedDay: String = "Today"
+    @State private var selectedScheduleTime: String = "11:30 AM"
+    @State private var showTimeUpdateErrorAlert: Bool = false
+    @State private var timeUpdateErrorMessage: String = ""
     
     // Allergies & Kitchen Note
     let allergenOptions: [String] = [
@@ -226,6 +232,237 @@ struct CheckoutView: View {
     private var rewardsEarnedPoints: Int {
         max(10, Int(subtotal * 10))
     }
+
+    // MARK: - Order Time Helpers
+
+    private var activeBasket: CreateBasketResponse? {
+        cartViewModel.createdBasket
+    }
+
+    private var activeVendorId: Int64? {
+        if let basketVendor = activeBasket?.vendorid, basketVendor > 0 {
+            return basketVendor
+        }
+        if let selectedId = homeViewModel.selectedRestaurantId, selectedId > 0 {
+            return Int64(selectedId)
+        }
+        if let nearestId = homeViewModel.nearestRestaurant?.id, nearestId > 0 {
+            return Int64(nearestId)
+        }
+        return nil
+    }
+
+    private var activeRestaurant: Restaurant? {
+        if let vendorId = activeVendorId,
+           let matched = homeViewModel.nearbyResturants.first(where: { Int64($0.id ?? 0) == vendorId }) {
+            return matched
+        }
+        return homeViewModel.selectedRestaurant
+    }
+
+    private var isDeliveryOrder: Bool {
+        if let mode = activeBasket?.deliverymode?.lowercased() {
+            return mode == "delivery" || mode == "dispatch"
+        }
+        return homeViewModel.selectedOrderType == 1
+    }
+
+    private var activeOrderTypeInt: Int {
+        isDeliveryOrder ? 1 : 0
+    }
+
+    private var resolvedStoreDisplayName: String {
+        if let restaurant = activeRestaurant {
+            let name = restaurant.storename ?? restaurant.name ?? ""
+            if !name.isEmpty {
+                let street = restaurant.streetaddress ?? ""
+                return street.isEmpty ? restaurant.displayName : "\(name) · \(street)"
+            }
+        }
+        return storeName
+    }
+
+    private var resolvedStoreCityZipText: String {
+        if let restaurant = activeRestaurant {
+            let city = restaurant.city ?? ""
+            let state = restaurant.state ?? ""
+            let zip = restaurant.zip ?? ""
+            let cityState = [city, state].filter { !$0.isEmpty }.joined(separator: ", ")
+            let combined = [cityState, zip].filter { !$0.isEmpty }.joined(separator: " ")
+            if !combined.isEmpty {
+                return combined
+            }
+        }
+        return storeCityZip
+    }
+
+    private var activeStoreTimeZone: TimeZone {
+        AppTimeManager.shared.resolveTimeZone(
+            identifier: activeRestaurant?.timezone,
+            storeName: activeRestaurant?.name ?? storeName
+        )
+    }
+
+    private var activeStoreItem: OrderStoreItem? {
+        let items = homeViewModel.orderStoreItems(userLocation: LSLocationManager.shared.location)
+        if let vendorId = activeVendorId,
+           let matched = items.first(where: { Int64($0.id) == vendorId }) {
+            return matched
+        }
+        return items.first
+    }
+
+    private var effectiveScheduleDayTitle: String {
+        selectedWhenOption == 0 ? "Today" : selectedDay
+    }
+
+    private var selectedScheduleDate: Date {
+        AppTimeManager.shared.dateForScheduleDayTitle(effectiveScheduleDayTitle, in: activeStoreTimeZone)
+    }
+
+    private var selectedScheduleDateString: String {
+        AppTimeManager.shared.apiDateString(for: selectedScheduleDate, in: activeStoreTimeZone)
+    }
+
+    private var timeOperatingHoursFetchKey: String {
+        "\(activeVendorId ?? 0)_\(selectedScheduleDateString)"
+    }
+
+    private var hasLoadedHoursForSelectedDay: Bool {
+        guard let vendorId = activeVendorId else { return false }
+        if operatingHoursVM.loadedRestaurantId == vendorId,
+           operatingHoursVM.loadedFromDate == selectedScheduleDateString {
+            return true
+        }
+        if let activeStoreItem,
+           operatingHoursVM.processedHours(
+               for: activeStoreItem,
+               orderType: activeOrderTypeInt,
+               on: selectedScheduleDate
+           ) != nil {
+            return true
+        }
+        return false
+    }
+
+    private var hasLoadedHoursForToday: Bool {
+        guard let vendorId = activeVendorId else { return false }
+        let todayStr = AppTimeManager.shared.apiDateString(for: Date(), in: activeStoreTimeZone)
+        if operatingHoursVM.loadedRestaurantId == vendorId,
+           operatingHoursVM.loadedFromDate == todayStr {
+            return true
+        }
+        if let activeStoreItem,
+           operatingHoursVM.processedHours(
+               for: activeStoreItem,
+               orderType: activeOrderTypeInt,
+               on: Date()
+           ) != nil {
+            return true
+        }
+        return false
+    }
+
+    private var activeOperatingHours: ProcessedOperatingHours {
+        if let activeStoreItem,
+           let cached = operatingHoursVM.processedHours(
+               for: activeStoreItem,
+               orderType: activeOrderTypeInt,
+               on: selectedScheduleDate
+           ) {
+            return cached
+        }
+        return operatingHoursVM.processedHoursForOrderType(
+            activeOrderTypeInt,
+            on: selectedScheduleDate,
+            in: activeStoreTimeZone
+        )
+    }
+
+    private var todayOperatingHours: ProcessedOperatingHours {
+        if let activeStoreItem,
+           let cached = operatingHoursVM.processedHours(
+               for: activeStoreItem,
+               orderType: activeOrderTypeInt,
+               on: Date()
+           ) {
+            return cached
+        }
+        return operatingHoursVM.processedHoursForOrderType(
+            activeOrderTypeInt,
+            on: Date(),
+            in: activeStoreTimeZone
+        )
+    }
+
+    private var availableDays: [String] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = activeStoreTimeZone
+        let now = Date()
+        var days: [String] = []
+        for i in 0..<7 {
+            guard let date = calendar.date(byAdding: .day, value: i, to: now) else { continue }
+            if i == 0 {
+                days.append("Today")
+            } else if i == 1 {
+                days.append("Tomorrow")
+            } else {
+                let formatter = DateFormatter()
+                formatter.timeZone = activeStoreTimeZone
+                formatter.locale = Locale(identifier: "en_US")
+                formatter.dateFormat = "EEE M/d"
+                days.append(formatter.string(from: date))
+            }
+        }
+        return days
+    }
+
+    private let fallbackScheduleTimes: [String] = [
+        "11:30 AM", "11:45 AM",
+        "12:00 PM", "12:15 PM", "12:30 PM", "12:45 PM",
+        "1:00 PM", "1:15 PM", "1:30 PM", "1:45 PM",
+        "2:00 PM", "2:15 PM", "2:30 PM", "2:45 PM",
+        "3:00 PM", "3:15 PM", "3:30 PM", "3:45 PM",
+        "4:00 PM", "4:15 PM", "4:30 PM", "4:45 PM",
+        "5:00 PM", "5:15 PM", "5:30 PM", "5:45 PM",
+        "6:00 PM", "6:15 PM", "6:30 PM", "6:45 PM",
+        "7:00 PM", "7:15 PM", "7:30 PM", "7:45 PM",
+        "8:00 PM", "8:15 PM", "8:30 PM", "8:45 PM",
+        "9:00 PM", "9:15 PM", "9:30 PM", "9:45 PM",
+        "10:00 PM"
+    ]
+
+    private var effectiveScheduleTimes: [String] {
+        if hasLoadedHoursForSelectedDay {
+            let apiSlots = activeOperatingHours.timeSlotStrings(intervalMinutes: 15)
+            if !apiSlots.isEmpty {
+                return apiSlots
+            }
+        }
+        return fallbackScheduleTimes
+    }
+
+    private var resolvedWhenSummaryText: String {
+        if let activeBasket {
+            return CartViewModel.orderSetupWhenText(for: activeBasket, storeTimeZone: activeStoreTimeZone)
+        }
+        if selectedWhenOption == 1 {
+            return "\(selectedDay) · \(selectedScheduleTime)"
+        }
+        return "ASAP · ~15 min"
+    }
+
+    private func resolvedActiveBasketId() -> String? {
+        if let id = activeBasket?.id?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !id.isEmpty {
+            return id
+        }
+        if let record = SavedBasketStore.shared.loadRecord(),
+           let validId = SavedBasketStore.shared.validBasketId(for: record.vendorId) {
+            return validId
+        }
+        return nil
+    }
     
     // MARK: - Body
     
@@ -257,6 +494,10 @@ struct CheckoutView: View {
                             
                             // 2. PICKUP Card
                             pickupCard
+                                .padding(.horizontal, 16)
+                            
+                            // 2b. DELIVERY / PICKUP TIME Card
+                            orderTimeCard
                                 .padding(.horizontal, 16)
                             
                             // 3. ALLERGIES & KITCHEN NOTE Card
@@ -302,7 +543,7 @@ struct CheckoutView: View {
                 ?? homeViewModel.selectedRestaurantId.map(String.init)
             OrderSetupView(
                 currentStoreId: activeVendorIdString,
-                currentStoreName: storeName,
+                currentStoreName: resolvedStoreDisplayName,
                 currentDeliveryAddress: "Seattle, WA 98122",
                 storesList: homeViewModel.orderStoreItems(userLocation: LSLocationManager.shared.location),
                 isLoadingStores: homeViewModel.isLoading,
@@ -316,6 +557,7 @@ struct CheckoutView: View {
                             storeName: newStoreName,
                             orderType: newOrderType
                         )
+                        syncTimeSelectionFromBasket()
                     }
                 }
             )
@@ -360,6 +602,15 @@ struct CheckoutView: View {
             if let initial = initialStoreName, !initial.isEmpty {
                 storeName = initial
             }
+            syncTimeSelectionFromBasket()
+        }
+        .task(id: timeOperatingHoursFetchKey) {
+            await loadOperatingHoursForActiveStore()
+        }
+        .alert("Unable to Update Time", isPresented: $showTimeUpdateErrorAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(timeUpdateErrorMessage)
         }
     }
     
@@ -522,15 +773,15 @@ struct CheckoutView: View {
             // Store Location Details Box
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(storeName)
+                    Text(resolvedStoreDisplayName)
                         .font(.barlowBold(size: 14))
                         .foregroundColor(Color("app_black"))
                     
-                    Text(storeCityZip)
+                    Text(resolvedStoreCityZipText)
                         .font(.barlowRegular(size: 12.5))
                         .foregroundColor(Color("text_gary"))
                     
-                    Text("ASAP unavailable · When chosen in previous step")
+                    Text(resolvedWhenSummaryText)
                         .font(.barlowRegular(size: 11.5))
                         .foregroundColor(Color("text_gary"))
                         .padding(.top, 1)
@@ -638,6 +889,435 @@ struct CheckoutView: View {
                 )
                 .shadow(color: Color.black.opacity(0.03), radius: 6, x: 0, y: 2)
         )
+    }
+
+    // MARK: - 2b. DELIVERY / PICKUP TIME Card
+
+    private var orderTimeCard: some View {
+        let isASAPSelected = selectedWhenOption == 0
+        let isScheduleSelected = selectedWhenOption == 1
+        let isASAPOpen = hasLoadedHoursForToday && todayOperatingHours.isOpen(at: Date())
+        let leadMinutes = activeVendorId.flatMap { operatingHoursVM.estimatedLeadTimeMinutes(for: $0) }
+        let hasLeadQuote = activeVendorId.map { operatingHoursVM.hasLeadTimeQuote(for: $0) } ?? false
+
+        let asapDetailText: String = {
+            if isASAPOpen {
+                if let leadMinutes {
+                    return "Ready in ~\(leadMinutes) min · \(todayOperatingHours.formattedHoursText)"
+                }
+                if hasLeadQuote {
+                    return "ASAP quote unavailable · \(todayOperatingHours.formattedHoursText)"
+                }
+                return "Ready in ~15 min · \(todayOperatingHours.formattedHoursText)"
+            }
+            if hasLoadedHoursForToday && todayOperatingHours.isClosed {
+                return "Closed today."
+            }
+            return "Outside ASAP ordering hours."
+        }()
+
+        return VStack(alignment: .leading, spacing: 14) {
+            // Header Row
+            HStack(spacing: 8) {
+                Image(systemName: "clock")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(Color("Button_red"))
+
+                Text(isDeliveryOrder ? "DELIVERY TIME" : "PICKUP TIME")
+                    .font(.oswaldMedium(size: 16))
+                    .tracking(0.8)
+                    .foregroundColor(Color("app_black"))
+
+                Spacer()
+
+                if cartViewModel.isUpdatingTimeWanted {
+                    ProgressView()
+                        .scaleEffect(0.8)
+                        .tint(Color("Button_red"))
+                }
+            }
+
+            Text("WHEN WOULD YOU LIKE YOUR ORDER?")
+                .font(.oswaldBold(size: 15))
+                .tracking(0.5)
+                .foregroundColor(Color("app_black"))
+
+            // 1. ASAP Option
+            Button(action: {
+                selectASAPMode()
+            }) {
+                HStack(alignment: .top, spacing: 14) {
+                    ZStack {
+                        Circle()
+                            .stroke(isASAPSelected ? Color("Button_red") : Color.gray.opacity(0.35), lineWidth: 1.6)
+                            .frame(width: 20, height: 20)
+
+                        if isASAPSelected {
+                            Circle()
+                                .fill(Color("Button_red"))
+                                .frame(width: 10, height: 10)
+                        }
+                    }
+                    .padding(.top, 2)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Text("ASAP")
+                                .font(.barlowBold(size: 15.5))
+                                .foregroundColor(Color("app_black"))
+
+                            Text(isASAPOpen ? "Open" : "Unavailable")
+                                .font(.barlowSemiBold(size: 11.5))
+                                .foregroundColor(isASAPOpen ? Color("kale_green") : Color(red: 0x9E / 255.0, green: 0x66 / 255.0, blue: 0x22 / 255.0))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Capsule()
+                                        .fill(isASAPOpen ? Color("kale_green").opacity(0.12) : Color(red: 0xFE / 255.0, green: 0xF3 / 255.0, blue: 0xDB / 255.0))
+                                )
+                        }
+
+                        Text(asapDetailText)
+                            .font(.barlowRegular(size: 12.5))
+                            .foregroundColor(Color("text_gary"))
+                    }
+
+                    Spacer()
+                }
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(isASAPSelected ? Color(red: 0xFD / 255.0, green: 0xF6 / 255.0, blue: 0xF6 / 255.0) : Color(red: 0xFD / 255.0, green: 0xFA / 255.0, blue: 0xF7 / 255.0))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(isASAPSelected ? Color("Button_red") : Color(red: 0xEA / 255.0, green: 0xE6 / 255.0, blue: 0xDE / 255.0), lineWidth: isASAPSelected ? 1.6 : 1.0)
+                )
+            }
+            .buttonStyle(PlainButtonStyle())
+            .disabled(cartViewModel.isUpdatingTimeWanted)
+
+            // 2. Schedule for later Option
+            Button(action: {
+                selectScheduleForLaterMode()
+            }) {
+                HStack(alignment: .top, spacing: 14) {
+                    ZStack {
+                        Circle()
+                            .stroke(isScheduleSelected ? Color("Button_red") : Color.gray.opacity(0.35), lineWidth: 1.6)
+                            .frame(width: 20, height: 20)
+
+                        if isScheduleSelected {
+                            Circle()
+                                .fill(Color("Button_red"))
+                                .frame(width: 10, height: 10)
+                        }
+                    }
+                    .padding(.top, 2)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Schedule for later")
+                            .font(.barlowBold(size: 15.5))
+                            .foregroundColor(Color("app_black"))
+
+                        Text(isDeliveryOrder ? "Choose a delivery time" : "Choose a pickup time")
+                            .font(.barlowRegular(size: 12.5))
+                            .foregroundColor(Color("text_gary"))
+                    }
+
+                    Spacer()
+                }
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(isScheduleSelected ? Color(red: 0xFD / 255.0, green: 0xF6 / 255.0, blue: 0xF6 / 255.0) : Color.white)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(isScheduleSelected ? Color("Button_red") : Color(red: 0xEA / 255.0, green: 0xE6 / 255.0, blue: 0xDE / 255.0), lineWidth: isScheduleSelected ? 1.6 : 1.0)
+                )
+            }
+            .buttonStyle(PlainButtonStyle())
+            .disabled(cartViewModel.isUpdatingTimeWanted)
+
+            // 3. Day & Time Dropdowns when Schedule for later is active
+            if isScheduleSelected {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Day")
+                            .font(.barlowBold(size: 14))
+                            .foregroundColor(Color("app_black"))
+
+                        Menu {
+                            ForEach(availableDays, id: \.self) { day in
+                                Button(action: {
+                                    handleScheduleDayChange(day)
+                                }) {
+                                    HStack {
+                                        Text(day)
+                                        if selectedDay == day {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack {
+                                Text(selectedDay)
+                                    .font(.barlowMedium(size: 14.5))
+                                    .foregroundColor(Color("app_black"))
+                                Spacer()
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(Color("app_black"))
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(height: 46)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(Color.gray.opacity(0.35), lineWidth: 1)
+                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white))
+                            )
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .disabled(cartViewModel.isUpdatingTimeWanted)
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(isDeliveryOrder ? "Select delivery time" : "Select pickup time")
+                            .font(.barlowBold(size: 14))
+                            .foregroundColor(Color("app_black"))
+
+                        Menu {
+                            ForEach(effectiveScheduleTimes, id: \.self) { time in
+                                Button(action: {
+                                    selectedScheduleTime = time
+                                    applyScheduledTime(day: selectedDay, time: time)
+                                }) {
+                                    HStack {
+                                        Text(time)
+                                        if selectedScheduleTime == time {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack {
+                                Text(selectedScheduleTime)
+                                    .font(.barlowMedium(size: 14.5))
+                                    .foregroundColor(Color("app_black"))
+                                Spacer()
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(Color("app_black"))
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(height: 46)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(Color.gray.opacity(0.35), lineWidth: 1)
+                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white))
+                            )
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .disabled(cartViewModel.isUpdatingTimeWanted)
+                    }
+
+                    Text("Times shown in store time (\(activeStoreTimeZone.identifier)).")
+                        .font(.barlowRegular(size: 12))
+                        .foregroundColor(Color("text_gary"))
+                }
+                .padding(.top, 2)
+            }
+
+            if let resetNotice = cartViewModel.timeWantedResetNotice, !resetNotice.isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.circle")
+                        .font(.system(size: 14))
+                        .foregroundColor(Color("Button_red"))
+                        .padding(.top, 1)
+                    Text(resetNotice)
+                        .font(.barlowRegular(size: 12.5))
+                        .foregroundColor(Color("app_black"))
+                        .lineSpacing(2)
+                    Spacer()
+                    Button("Dismiss") {
+                        cartViewModel.timeWantedResetNotice = nil
+                    }
+                    .font(.barlowBold(size: 12))
+                    .foregroundColor(Color("Button_red"))
+                }
+                .padding(10)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(red: 0xFD / 255.0, green: 0xF2 / 255.0, blue: 0xF4 / 255.0))
+                )
+            } else if isASAPSelected {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 14))
+                        .foregroundColor(Color(red: 0xB2 / 255.0, green: 0x72 / 255.0, blue: 0x22 / 255.0))
+                        .padding(.top, 1)
+
+                    Text("Select \"Schedule for later\" to choose the next available time.")
+                        .font(.barlowRegular(size: 12.5))
+                        .foregroundColor(Color(red: 0x8F / 255.0, green: 0x5D / 255.0, blue: 0x1E / 255.0))
+                        .lineSpacing(2)
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.white)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: 1.2)
+                )
+                .shadow(color: Color.black.opacity(0.03), radius: 6, x: 0, y: 2)
+        )
+    }
+
+    private func syncTimeSelectionFromBasket() {
+        guard let basket = activeBasket else {
+            selectedWhenOption = 0
+            return
+        }
+
+        if let rawTimeWanted = basket.timewanted?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawTimeWanted.isEmpty,
+           let parsedDate = AppTimeManager.shared.parseCalendarDateTime(rawTimeWanted, in: activeStoreTimeZone) {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = activeStoreTimeZone
+            let now = Date()
+
+            let dayTitle: String
+            if calendar.isDate(parsedDate, inSameDayAs: now) {
+                dayTitle = "Today"
+            } else if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
+                      calendar.isDate(parsedDate, inSameDayAs: tomorrow) {
+                dayTitle = "Tomorrow"
+            } else {
+                let dayFormatter = DateFormatter()
+                dayFormatter.calendar = calendar
+                dayFormatter.timeZone = activeStoreTimeZone
+                dayFormatter.locale = Locale(identifier: "en_US")
+                dayFormatter.dateFormat = "EEE M/d"
+                dayTitle = dayFormatter.string(from: parsedDate)
+            }
+
+            let timeFormatter = DateFormatter()
+            timeFormatter.calendar = calendar
+            timeFormatter.timeZone = activeStoreTimeZone
+            timeFormatter.locale = Locale(identifier: "en_US")
+            timeFormatter.dateFormat = "h:mm a"
+
+            selectedWhenOption = 1
+            selectedDay = dayTitle
+            selectedScheduleTime = timeFormatter.string(from: parsedDate)
+        } else {
+            selectedWhenOption = 0
+        }
+    }
+
+    private func loadOperatingHoursForActiveStore() async {
+        guard let vendorId = activeVendorId, vendorId > 0 else { return }
+
+        await operatingHoursVM.fetchOperatingHours(
+            for: vendorId,
+            date: Date(),
+            timeZone: activeStoreTimeZone
+        )
+
+        if selectedScheduleDateString != AppTimeManager.shared.apiDateString(for: Date(), in: activeStoreTimeZone) {
+            await operatingHoursVM.fetchOperatingHours(
+                for: vendorId,
+                date: selectedScheduleDate,
+                timeZone: activeStoreTimeZone
+            )
+        }
+
+        if let storeItem = activeStoreItem {
+            await operatingHoursVM.fetchEstimatedLeadTimes(for: [storeItem])
+        }
+
+        if hasLoadedHoursForSelectedDay {
+            let slots = activeOperatingHours.timeSlotStrings(intervalMinutes: 15)
+            if !slots.isEmpty, !slots.contains(selectedScheduleTime) {
+                selectedScheduleTime = slots[0]
+            }
+        }
+    }
+
+    private func selectASAPMode() {
+        guard !cartViewModel.isUpdatingTimeWanted else { return }
+        selectedWhenOption = 0
+
+        guard let basketId = resolvedActiveBasketId() else { return }
+        Task {
+            await cartViewModel.setTimeModeToASAP(basketId: basketId)
+            if let errorMsg = cartViewModel.timeWantedErrorMessage {
+                syncTimeSelectionFromBasket()
+                timeUpdateErrorMessage = errorMsg
+                showTimeUpdateErrorAlert = true
+            }
+        }
+    }
+
+    private func selectScheduleForLaterMode() {
+        guard !cartViewModel.isUpdatingTimeWanted else { return }
+        selectedWhenOption = 1
+
+        if !availableDays.contains(selectedDay), let firstDay = availableDays.first {
+            selectedDay = firstDay
+        }
+        let slots = effectiveScheduleTimes
+        if !slots.contains(selectedScheduleTime), let firstSlot = slots.first {
+            selectedScheduleTime = firstSlot
+        }
+
+        applyScheduledTime(day: selectedDay, time: selectedScheduleTime)
+    }
+
+    private func handleScheduleDayChange(_ newDay: String) {
+        selectedDay = newDay
+        Task {
+            if let vendorId = activeVendorId, vendorId > 0 {
+                let targetDate = AppTimeManager.shared.dateForScheduleDayTitle(newDay, in: activeStoreTimeZone)
+                await operatingHoursVM.fetchOperatingHours(
+                    for: vendorId,
+                    date: targetDate,
+                    timeZone: activeStoreTimeZone
+                )
+            }
+            let slots = effectiveScheduleTimes
+            if !slots.contains(selectedScheduleTime), let firstSlot = slots.first {
+                selectedScheduleTime = firstSlot
+            }
+            applyScheduledTime(day: newDay, time: selectedScheduleTime)
+        }
+    }
+
+    private func applyScheduledTime(day: String, time: String) {
+        guard let basketId = resolvedActiveBasketId() else { return }
+        guard let request = CartViewModel.buildScheduledTimeWantedRequest(
+            dayTitle: day,
+            timeString: time,
+            timeZone: activeStoreTimeZone
+        ) else { return }
+
+        Task {
+            await cartViewModel.setTimeWanted(basketId: basketId, request: request)
+            if let errorMsg = cartViewModel.timeWantedErrorMessage {
+                syncTimeSelectionFromBasket()
+                timeUpdateErrorMessage = errorMsg
+                showTimeUpdateErrorAlert = true
+            } else if cartViewModel.timeWantedResetNotice != nil {
+                selectedWhenOption = 0
+            }
+        }
     }
     
     // MARK: - 3. ALLERGIES & KITCHEN NOTE Card

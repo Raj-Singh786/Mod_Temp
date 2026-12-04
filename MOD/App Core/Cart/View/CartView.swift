@@ -552,18 +552,6 @@ struct CartView: View {
                             storeName: newStoreName,
                             orderType: newOrderType
                         )
-                        await cartViewModel.syncWhenSelection(
-                            storeIdString: newStoreId,
-                            storeName: newStoreName,
-                            whenText: newWhen
-                        )
-                        if let errorMsg = cartViewModel.timeWantedErrorMessage {
-                            updateErrorAlertMessage = errorMsg
-                            showUpdateErrorAlert = true
-                        } else if let notice = cartViewModel.timeWantedResetNotice {
-                            updateErrorAlertMessage = notice
-                            showUpdateErrorAlert = true
-                        }
                     }
                 }
             )
