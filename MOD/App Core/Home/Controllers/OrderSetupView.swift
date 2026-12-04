@@ -108,6 +108,7 @@ struct OrderSetupView: View {
     
     @ObservedObject private var homeViewModel = HomeViewModel.shared
     @ObservedObject private var operatingHoursVM = RestaurantOperatingHoursViewModel.shared
+    @ObservedObject private var cartViewModel = CartViewModel.shared
     @State private var selectedOrderType: Int = 0 // 0: Pickup, 1: Delivery
     @State private var searchZipCode: String = ""
     @State private var selectedStoreId: String = ""
@@ -116,6 +117,15 @@ struct OrderSetupView: View {
     @State private var selectedWhenOption: Int = 1 // 0: ASAP, 1: Schedule for later
     @State private var selectedDay: String = "Today"
     @State private var selectedPickupTime: String = "11:30 AM"
+
+    // Store Transfer Confirmation & Feedback
+    @State private var pendingStoreTransferTarget: OrderStoreItem? = nil
+    @State private var showStoreTransferConfirmation: Bool = false
+    @State private var failedTransferTargetStore: OrderStoreItem? = nil
+    @State private var showTransferResultAlert: Bool = false
+    @State private var transferResultTitle: String = ""
+    @State private var transferResultMessage: String = ""
+    @State private var transferBannerText: String? = nil
     
     // Delivery Address fields
     @State private var deliveryStreetAddress: String = ""
@@ -396,14 +406,15 @@ struct OrderSetupView: View {
         
         // Auto-select current store ID, matched store name, or nearest store (on top of list)
         let listToMatch = !storesList.isEmpty ? storesList : []
-        if let currentStoreId, listToMatch.contains(where: { $0.id == currentStoreId }) {
+        if let currentStoreId, !currentStoreId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           (listToMatch.isEmpty || listToMatch.contains(where: { $0.id == currentStoreId })) {
             _selectedStoreId = State(initialValue: currentStoreId)
         } else if let matched = listToMatch.first(where: { currentStoreName.contains($0.name) }) {
             _selectedStoreId = State(initialValue: matched.id)
         } else if let nearest = listToMatch.first {
             _selectedStoreId = State(initialValue: nearest.id)
         } else {
-            _selectedStoreId = State(initialValue: "1")
+            _selectedStoreId = State(initialValue: "")
         }
     }
     
@@ -461,6 +472,54 @@ struct OrderSetupView: View {
             
             // Bottom Sticky Done Button
             bottomActionBar
+
+            if cartViewModel.isTransferringBasket {
+                Color.black.opacity(0.25)
+                    .ignoresSafeArea()
+                VStack(spacing: 12) {
+                    ProgressView()
+                        .scaleEffect(1.1)
+                        .tint(Color("Button_red"))
+                    Text("Updating store & prices...")
+                        .font(.barlowSemiBold(size: 14))
+                        .foregroundColor(Color("app_black"))
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 18)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.white)
+                        .shadow(color: Color.black.opacity(0.15), radius: 12, x: 0, y: 4)
+                )
+            }
+        }
+        .alert("Change Store?", isPresented: $showStoreTransferConfirmation, presenting: pendingStoreTransferTarget) { targetStore in
+            Button("Cancel", role: .cancel) {
+                pendingStoreTransferTarget = nil
+            }
+            Button("Change Store") {
+                pendingStoreTransferTarget = nil
+                confirmStoreTransfer(to: targetStore)
+            }
+        } message: { targetStore in
+            Text("Do you want to change your store to \(targetStore.displayName)? Order prices and item availability can vary from one store to another.")
+        }
+        .alert(transferResultTitle, isPresented: $showTransferResultAlert) {
+            if let failedTarget = failedTransferTargetStore {
+                Button("Keep Current Store", role: .cancel) {
+                    failedTransferTargetStore = nil
+                }
+                Button("Clear Cart & Switch", role: .destructive) {
+                    failedTransferTargetStore = nil
+                    cartViewModel.clearSavedBasket()
+                    CartManager.shared.clearCart()
+                    applyStoreSelectionImmediately(failedTarget)
+                }
+            } else {
+                Button("OK", role: .cancel) {}
+            }
+        } message: {
+            Text(transferResultMessage)
         }
         .onAppear {
             syncSelectedStore()
@@ -710,10 +769,9 @@ struct OrderSetupView: View {
                 withAnimation {
                     searchZipCode = ""
                     isLocationFilterActive = true
-                    if let nearest = stores.first {
-                        selectedStoreId = nearest.id
-                        onStoreChange?(nearest, selectedOrderType)
-                    }
+                }
+                if let nearest = stores.first {
+                    handleStoreSelection(nearest)
                 }
             }) {
                 HStack(spacing: 8) {
@@ -779,6 +837,25 @@ struct OrderSetupView: View {
             }
             
             // Stores List
+            if let banner = transferBannerText, !banner.isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundColor(Color("kale_green"))
+                        .padding(.top, 1)
+                    Text(banner)
+                        .font(.barlowSemiBold(size: 12.5))
+                        .foregroundColor(Color("app_black"))
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color("kale_green").opacity(0.10))
+                )
+            }
+
             if stores.isEmpty && (isLoadingStores || homeViewModel.isLoading) {
                 HStack(spacing: 10) {
                     ProgressView()
@@ -825,8 +902,7 @@ struct OrderSetupView: View {
         }
         if let firstMatch = displayedStores.first(where: { $0.isAvailable }) ?? displayedStores.first,
            !displayedStores.contains(where: { $0.id == selectedStoreId }) {
-            selectedStoreId = firstMatch.id
-            onStoreChange?(firstMatch, selectedOrderType)
+            handleStoreSelection(firstMatch)
         }
     }
     
@@ -841,10 +917,94 @@ struct OrderSetupView: View {
         }
         if let currentStoreId, activeStores.contains(where: { $0.id == currentStoreId }) {
             selectedStoreId = currentStoreId
+        } else if let basketVendorId = cartViewModel.activeTransferableBasket?.vendorId,
+                  activeStores.contains(where: { $0.id == String(basketVendorId) }) {
+            selectedStoreId = String(basketVendorId)
         } else if let matched = activeStores.first(where: { currentStoreName.contains($0.name) }) {
             selectedStoreId = matched.id
         } else if let nearest = activeStores.first {
             selectedStoreId = nearest.id
+        }
+    }
+
+    private func handleStoreSelection(_ store: OrderStoreItem) {
+        guard store.isAvailable, !cartViewModel.isTransferringBasket else { return }
+        guard store.id != selectedStoreId else { return }
+
+        if let activeBasket = cartViewModel.activeTransferableBasket,
+           let targetVendorId = Int64(store.id),
+           targetVendorId != activeBasket.vendorId {
+            pendingStoreTransferTarget = store
+            showStoreTransferConfirmation = true
+            return
+        }
+
+        applyStoreSelectionImmediately(store)
+    }
+
+    private func applyStoreSelectionImmediately(_ store: OrderStoreItem) {
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+            selectedStoreId = store.id
+        }
+        onStoreChange?(store, selectedOrderType)
+    }
+
+    private func confirmStoreTransfer(to targetStore: OrderStoreItem) {
+        guard let activeBasket = cartViewModel.activeTransferableBasket,
+              let targetVendorId = Int64(targetStore.id),
+              targetVendorId > 0 else {
+            applyStoreSelectionImmediately(targetStore)
+            return
+        }
+
+        Task {
+            let response = await cartViewModel.transferBasket(
+                basketId: activeBasket.id,
+                toVendorId: targetVendorId
+            )
+
+            guard let response, let transferredBasket = response.basket else {
+                failedTransferTargetStore = targetStore
+                transferResultTitle = "Unable to Change Store"
+                transferResultMessage = cartViewModel.transferBasketErrorMessage
+                    ?? "Could not transfer your basket to \(targetStore.displayName)."
+                showTransferResultAlert = true
+                return
+            }
+
+            if response.handoffModeApplied == false,
+               let mode = transferredBasket.deliverymode?.lowercased() {
+                selectedOrderType = (mode == "delivery" || mode == "dispatch") ? 1 : 0
+            }
+
+            if response.timeWantedApplied == false,
+               (transferredBasket.timewanted?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+                selectedWhenOption = 0
+            }
+
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                selectedStoreId = targetStore.id
+            }
+
+            if let onStoreChange {
+                onStoreChange(targetStore, selectedOrderType)
+            } else {
+                await homeViewModel.selectStore(
+                    idString: targetStore.id,
+                    storeName: targetStore.displayName,
+                    orderType: selectedOrderType
+                )
+            }
+
+            let formattedSubtotal = String(format: "$%.2f", transferredBasket.subtotal ?? 0.0)
+            transferBannerText = "Store changed to \(targetStore.displayName) · Updated subtotal \(formattedSubtotal)"
+
+            if let notice = cartViewModel.transferBasketNotice, !notice.isEmpty {
+                failedTransferTargetStore = nil
+                transferResultTitle = "Store Changed"
+                transferResultMessage = "\(notice)\n\nUpdated subtotal: \(formattedSubtotal)"
+                showTransferResultAlert = true
+            }
         }
     }
     
@@ -854,11 +1014,7 @@ struct OrderSetupView: View {
         let isSelected = selectedStoreId == store.id
         
         return Button(action: {
-            guard store.isAvailable else { return }
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                selectedStoreId = store.id
-            }
-            onStoreChange?(store, selectedOrderType)
+            handleStoreSelection(store)
         }) {
             HStack(alignment: .top, spacing: 12) {
                 // Radio Button

@@ -167,4 +167,30 @@ struct SetBasketTimeWantedRequest: Encodable, Equatable {
     }
 }
 
+// MARK: - Transfer Basket Request & Response
+
+struct TransferBasketRequest: Encodable {
+    let vendorId: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case vendorId = "vendorid"
+    }
+}
+
+struct TransferBasketResponse: Codable {
+    let basket: CreateBasketResponse?
+    let itemsNotTransferred: [String]?
+    let handoffModeApplied: Bool?
+    let deliveryAddressApplied: Bool?
+    let timeWantedApplied: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case basket
+        case itemsNotTransferred = "itemsnottransferred"
+        case handoffModeApplied = "handoffmodeapplied"
+        case deliveryAddressApplied = "deliveryaddressapplied"
+        case timeWantedApplied = "timewantedapplied"
+    }
+}
+
 

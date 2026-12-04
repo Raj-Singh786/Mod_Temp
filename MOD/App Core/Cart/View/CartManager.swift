@@ -44,6 +44,7 @@ final class CartManager: ObservableObject {
     @Published var showCartSheet: Bool = false
     @Published var appliedReward: AppliedReward? = nil
     @Published private(set) var basketBadgeCount: Int? = nil
+    @Published private(set) var basketSubtotal: Double? = nil
     
     var totalItemCount: Int {
         if let basketBadgeCount {
@@ -53,7 +54,10 @@ final class CartManager: ObservableObject {
     }
     
     var totalPrice: Double {
-        items.reduce(0.0) { $0 + ($1.price * Double($1.quantity)) }
+        if let basketSubtotal {
+            return basketSubtotal
+        }
+        return items.reduce(0.0) { $0 + ($1.price * Double($1.quantity)) }
     }
     
     var rewardDiscount: Double {
@@ -129,14 +133,17 @@ final class CartManager: ObservableObject {
         items.removeAll()
         appliedReward = nil
         basketBadgeCount = nil
+        basketSubtotal = nil
         postUpdates()
     }
 
     func updateBasketBadgeCount(from basket: AddProductToBasketResponse?) {
         if let basket {
             basketBadgeCount = basket.products?.reduce(0) { $0 + ($1.quantity ?? 0) } ?? 0
+            basketSubtotal = basket.subtotal
         } else {
             basketBadgeCount = nil
+            basketSubtotal = nil
         }
         postUpdates()
     }

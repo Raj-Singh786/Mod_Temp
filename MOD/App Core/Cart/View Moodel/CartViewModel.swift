@@ -45,6 +45,10 @@ final class CartViewModel: ObservableObject {
     @Published var crossSellErrorMessage: String?
     @Published var addingCrossSellItemIds: Set<Int64> = []
 
+    @Published var isTransferringBasket = false
+    @Published var transferBasketErrorMessage: String?
+    @Published var transferBasketNotice: String?
+
     var isUpdatingProductInBasket: Bool {
         !updatingBasketProductIds.isEmpty
     }
@@ -56,6 +60,25 @@ final class CartViewModel: ObservableObject {
     /// Total item count derived from the sum of product quantities in `createdBasket`.
     var basketItemCount: Int {
         createdBasket?.products?.reduce(0) { $0 + ($1.quantity ?? 0) } ?? 0
+    }
+
+    /// Returns `(basketId, vendorId)` when there is an active non-empty basket (or unhydrated saved basket).
+    var activeTransferableBasket: (id: String, vendorId: Int64)? {
+        if let basket = createdBasket {
+            let trimmedId = basket.id?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !trimmedId.isEmpty,
+                  let vendorId = basket.vendorid, vendorId > 0,
+                  !(basket.products ?? []).isEmpty else {
+                return nil
+            }
+            return (trimmedId, vendorId)
+        }
+
+        if let record = SavedBasketStore.shared.loadRecord(),
+           let validId = SavedBasketStore.shared.validBasketId(for: record.vendorId) {
+            return (validId, record.vendorId)
+        }
+        return nil
     }
 
     /// Clears the persisted basket ID and resets in-memory basket state (for order submit or logout).
@@ -77,6 +100,9 @@ final class CartViewModel: ObservableObject {
         isLoadingCrossSell = false
         crossSellErrorMessage = nil
         addingCrossSellItemIds.removeAll()
+        isTransferringBasket = false
+        transferBasketErrorMessage = nil
+        transferBasketNotice = nil
     }
 
 
@@ -745,6 +771,112 @@ final class CartViewModel: ObservableObject {
 
         if addProductErrorMessage == nil {
             await retrieveCrossSellItems(basketId: basketId)
+        }
+    }
+
+    // MARK: - Transfer Basket To Different Restaurant API
+
+    @discardableResult
+    func transferBasket(
+        basketId: String,
+        toVendorId: Int64
+    ) async -> TransferBasketResponse? {
+        guard !isTransferringBasket else { return nil }
+
+        let trimmedBasketId = basketId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedBasketId.isEmpty else {
+            transferBasketErrorMessage = "Invalid basket ID."
+            return nil
+        }
+
+        guard toVendorId > 0 else {
+            transferBasketErrorMessage = "Invalid destination restaurant."
+            return nil
+        }
+
+        isTransferringBasket = true
+        transferBasketErrorMessage = nil
+        transferBasketNotice = nil
+
+        defer {
+            isTransferringBasket = false
+        }
+
+        do {
+            let request = TransferBasketRequest(vendorId: toVendorId)
+            let response: TransferBasketResponse =
+                try await LSNetworkManager.shared.post(
+                    LSAPIEndpoints.transferBasket(basketId: trimmedBasketId),
+                    body: request,
+                    parameters: nil,
+                    apiType: .olo
+                )
+
+            guard !Task.isCancelled else { return nil }
+
+            let transferredBasket = response.basket
+            let resolvedBasketId = transferredBasket?.id?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalBasketId = (resolvedBasketId?.isEmpty == false) ? resolvedBasketId! : trimmedBasketId
+            let finalVendorId = transferredBasket?.vendorid ?? toVendorId
+
+            SavedBasketStore.shared.saveBasket(id: finalBasketId, vendorId: finalVendorId)
+            crossSellResponse = nil
+            createdBasket = transferredBasket
+            transferBasketErrorMessage = nil
+            pendingTimeWantedRequest = nil
+            pendingTimeWantedVendorId = nil
+
+            var noticeParts: [String] = []
+            let droppedItems = (response.itemsNotTransferred ?? [])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if !droppedItems.isEmpty {
+                noticeParts.append("Not available at this store: \(droppedItems.joined(separator: ", ")).")
+            }
+            if response.handoffModeApplied == false {
+                noticeParts.append("Handoff mode reset to the store default.")
+            }
+            if response.deliveryAddressApplied == false {
+                noticeParts.append("Delivery address could not be applied to this store.")
+            }
+            if response.timeWantedApplied == false {
+                noticeParts.append("Selected time is unavailable at this store and was reset.")
+            }
+            transferBasketNotice = noticeParts.isEmpty ? nil : noticeParts.joined(separator: " ")
+
+            LSLogger.info(
+                """
+                Basket Transferred Successfully:
+                Basket ID: \(finalBasketId)
+                New Vendor ID: \(finalVendorId)
+                Subtotal: \(transferredBasket?.subtotal ?? 0)
+                Total: \(transferredBasket?.total ?? 0)
+                Items Not Transferred: \(droppedItems.count)
+                """
+            )
+
+            if transferredBasket?.isupsellenabled != false,
+               !(transferredBasket?.products ?? []).isEmpty {
+                await retrieveCrossSellItems(basketId: finalBasketId)
+            }
+
+            return response
+        } catch is CancellationError {
+            return nil
+        } catch let error as LSNetworkError {
+            transferBasketErrorMessage = error.customerDisplayMessage
+            LSLogger.error(
+                "Transfer Basket API Error: status=\(error.statusCode.map(String.init) ?? "n/a"), OLO num=\(error.oloErrorNumber.map(String.init) ?? "none")"
+            )
+            return nil
+        } catch is URLError {
+            transferBasketErrorMessage = "Please check your internet connection."
+            LSLogger.error("Transfer Basket API Error: offline")
+            return nil
+        } catch {
+            transferBasketErrorMessage = error.localizedDescription
+            LSLogger.error("Transfer Basket API Error: \(error.localizedDescription)")
+            return nil
         }
     }
     

@@ -93,6 +93,10 @@ struct LSAPIEndpoints {
         return "baskets/\(basketId)/upsell"
     }
 
+    static func transferBasket(basketId: String) -> String {
+        return "baskets/\(basketId)/transfer"
+    }
+
     static func getEstimatedLeadTimes() -> String {
         return "restaurants/capacity/leadtimes"
     }

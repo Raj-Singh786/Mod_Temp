@@ -342,6 +342,7 @@ struct CreateBasketResponse: Codable {
 
     let fees: [BasketFee]?
     let totalfees: Double?
+    let totaldonations: Double?
 
     let donations: [BasketDonation]?
 
@@ -361,6 +362,7 @@ struct CreateBasketResponse: Codable {
     let dispatchoptions: BasketDispatchOptions?
 
     let cateringaccountid: String?
+    let grouporderid: String?
 }
 
 typealias AddProductToBasketResponse = CreateBasketResponse
@@ -456,6 +458,8 @@ struct BasketDonation: Codable {
     let note: String?
     let detailednote: String?
     let imagepath: String?
+    let isroundingup: Bool?
+    let isroundupdonation: Bool?
 }
 
 // MARK: - Contextual Pricing

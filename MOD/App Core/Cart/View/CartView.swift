@@ -1315,6 +1315,31 @@ struct CartView: View {
                 )
             }
 
+            if let transferNotice = cartViewModel.transferBasketNotice, !transferNotice.isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "arrow.triangle.swap")
+                        .font(.system(size: 13))
+                        .foregroundColor(Color("Button_red"))
+                        .padding(.top, 2)
+                    Text(transferNotice)
+                        .font(.barlowRegular(size: 12))
+                        .foregroundColor(Color("app_black"))
+                    Spacer()
+                    Button("Dismiss") {
+                        cartViewModel.transferBasketNotice = nil
+                    }
+                    .font(.barlowBold(size: 12))
+                    .foregroundColor(Color("Button_red"))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(red: 0xFD / 255.0, green: 0xF2 / 255.0, blue: 0xF4 / 255.0))
+                )
+            }
+
             if let messages = activeBasket?.validationmessages, !messages.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(messages.enumerated()), id: \.offset) { _, msg in

@@ -99,6 +99,8 @@ enum CheckoutTipSelection: Hashable {
 struct CheckoutView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var cartManager = CartManager.shared
+    @ObservedObject private var cartViewModel = CartViewModel.shared
+    @ObservedObject private var homeViewModel = HomeViewModel.shared
     @ObservedObject private var accountManager = AccountSheetManager.shared
     @ObservedObject private var walletManager = WalletManager.shared
     
@@ -177,11 +179,17 @@ struct CheckoutView: View {
         if let group = groupOrder, group.totalFoodSubtotal > 0 {
             return group.totalFoodSubtotal
         }
+        if let basketSubtotal = cartViewModel.createdBasket?.subtotal {
+            return basketSubtotal
+        }
         return cartManager.totalPrice > 0 ? cartManager.totalPrice : 11.99
     }
     
     private var estimatedTax: Double {
-        subtotal * 0.0875
+        if let basketTax = cartViewModel.createdBasket?.salestax {
+            return basketTax
+        }
+        return subtotal * 0.0875
     }
     
     private var calculatedTip: Double {
@@ -290,13 +298,25 @@ struct CheckoutView: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
         .sheet(isPresented: $showStoreSetupSheet) {
+            let activeVendorIdString = cartViewModel.createdBasket?.vendorid.map(String.init)
+                ?? homeViewModel.selectedRestaurantId.map(String.init)
             OrderSetupView(
-                currentStoreName: "Capitol Hill",
+                currentStoreId: activeVendorIdString,
+                currentStoreName: storeName,
                 currentDeliveryAddress: "Seattle, WA 98122",
-                onDone: { _, newStore, _, newAddress, _ in
-                    storeName = "\(newStore) · 1302 19th Ave"
+                storesList: homeViewModel.orderStoreItems(userLocation: LSLocationManager.shared.location),
+                isLoadingStores: homeViewModel.isLoading,
+                onDoneWithStore: { newOrderType, newStoreId, newStoreName, _, newAddress, _ in
+                    storeName = newStoreName
                     storeCityZip = newAddress
                     showStoreSetupSheet = false
+                    Task {
+                        await homeViewModel.selectStore(
+                            idString: newStoreId,
+                            storeName: newStoreName,
+                            orderType: newOrderType
+                        )
+                    }
                 }
             )
         }
