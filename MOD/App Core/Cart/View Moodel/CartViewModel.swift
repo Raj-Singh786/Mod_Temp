@@ -103,6 +103,7 @@ final class CartViewModel: ObservableObject {
         isTransferringBasket = false
         transferBasketErrorMessage = nil
         transferBasketNotice = nil
+        CheckoutViewModel.shared.clearBillingSchemes()
     }
 
 

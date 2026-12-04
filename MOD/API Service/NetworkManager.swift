@@ -97,9 +97,15 @@ struct LSAPIEndpoints {
         return "baskets/\(basketId)/transfer"
     }
 
+    static func retrieveBillingSchemes(basketId: String) -> String {
+        return "baskets/\(basketId)/billingschemes"
+    }
+
     static func getEstimatedLeadTimes() -> String {
         return "restaurants/capacity/leadtimes"
     }
+    
+    
     
     
 }
@@ -572,6 +578,16 @@ final class LSNetworkManager {
 
         let (data, _) = try await perform(request)
         return try decode(T.self, from: data)
+    }
+
+    // MARK: - Billing Schemes
+
+    func retriveBillingScheme(basketId: String) async throws -> BillingOptionModel {
+        return try await get(
+            LSAPIEndpoints.retrieveBillingSchemes(basketId: basketId),
+            parameters: nil,
+            apiType: .olo
+        )
     }
 
     // MARK: - POST

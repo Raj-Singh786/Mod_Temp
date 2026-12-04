@@ -100,6 +100,7 @@ struct CheckoutView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var cartManager = CartManager.shared
     @ObservedObject private var cartViewModel = CartViewModel.shared
+    @ObservedObject private var checkoutViewModel = CheckoutViewModel.shared
     @ObservedObject private var homeViewModel = HomeViewModel.shared
     @ObservedObject private var operatingHoursVM = RestaurantOperatingHoursViewModel.shared
     @ObservedObject private var accountManager = AccountSheetManager.shared
@@ -558,6 +559,9 @@ struct CheckoutView: View {
                             orderType: newOrderType
                         )
                         syncTimeSelectionFromBasket()
+                        if let basketId = resolvedActiveBasketId() {
+                            await checkoutViewModel.fetchBillingSchemes(basketId: basketId, forceRefresh: true)
+                        }
                     }
                 }
             )
@@ -606,6 +610,11 @@ struct CheckoutView: View {
         }
         .task(id: timeOperatingHoursFetchKey) {
             await loadOperatingHoursForActiveStore()
+        }
+        .task(id: resolvedActiveBasketId() ?? "") {
+            if let basketId = resolvedActiveBasketId() {
+                await checkoutViewModel.fetchBillingSchemes(basketId: basketId)
+            }
         }
         .alert("Unable to Update Time", isPresented: $showTimeUpdateErrorAlert) {
             Button("OK", role: .cancel) {}
@@ -1694,9 +1703,22 @@ struct CheckoutView: View {
     }
     
     // MARK: - 6. PAYMENT Card
-    
+
+    private var selectedPaymentDisplayName: String {
+        if resolvedActiveBasketId() != nil, let scheme = checkoutViewModel.selectedBillingScheme {
+            if let accountId = checkoutViewModel.selectedBillingAccountId,
+               let account = scheme.activeAccounts.first(where: { $0.accountid == accountId }) {
+                return account.displayTitle
+            }
+            return scheme.displayName
+        }
+        return selectedPayment.rawValue
+    }
+
     private var paymentCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let hasActiveBasket = resolvedActiveBasketId() != nil
+
+        return VStack(alignment: .leading, spacing: 14) {
             // Header Row
             HStack(spacing: 8) {
                 Image(systemName: "creditcard")
@@ -1708,17 +1730,27 @@ struct CheckoutView: View {
                     .tracking(0.8)
                     .foregroundColor(Color("app_black"))
                 
-                // SIMULATED Tag
-                Text("SIMULATED")
-                    .font(.barlowBold(size: 10))
-                    .tracking(0.6)
-                    .foregroundColor(Color("text_gary"))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2.5)
-                    .background(
-                        Capsule()
-                            .fill(Color(red: 0xF3 / 255.0, green: 0xEE / 255.0, blue: 0xE4 / 255.0))
-                    )
+                if !hasActiveBasket || checkoutViewModel.billingSchemes.isEmpty {
+                    // SIMULATED Tag
+                    Text("SIMULATED")
+                        .font(.barlowBold(size: 10))
+                        .tracking(0.6)
+                        .foregroundColor(Color("text_gary"))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            Capsule()
+                                .fill(Color(red: 0xF3 / 255.0, green: 0xEE / 255.0, blue: 0xE4 / 255.0))
+                        )
+                }
+
+                Spacer()
+
+                if checkoutViewModel.isLoadingBillingSchemes {
+                    ProgressView()
+                        .scaleEffect(0.8)
+                        .tint(Color("Button_red"))
+                }
             }
             
             if !accountManager.isGuestUser {
@@ -1784,66 +1816,100 @@ struct CheckoutView: View {
                     .lineSpacing(2)
             }
             
-            // Payment Option Cells (Red Dot Radio Design Matching Snap 1 & 2)
-            VStack(spacing: 8) {
-                ForEach(availablePaymentMethods) { method in
-                    let isSelected = selectedPayment == method
-                    
-                    Button(action: {
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                            selectedPayment = method
-                        }
-                    }) {
-                        HStack(spacing: 14) {
-                            // Radio Button Dot
-                            ZStack {
-                                Circle()
-                                    .stroke(isSelected ? Color("Button_red") : Color(red: 0xBE / 255.0, green: 0xB9 / 255.0, blue: 0xB0 / 255.0), lineWidth: 1.5)
-                                    .frame(width: 19, height: 19)
-                                
-                                if isSelected {
-                                    Circle()
-                                        .fill(Color("Button_red"))
-                                        .frame(width: 8.5, height: 8.5)
-                                }
+            // Payment Option Cells: Live OLO Billing Schemes when basket exists
+            if hasActiveBasket && checkoutViewModel.isLoadingBillingSchemes && checkoutViewModel.billingSchemes.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .tint(Color("Button_red"))
+                    Text("Loading payment methods...")
+                        .font(.barlowMedium(size: 13.5))
+                        .foregroundColor(Color("text_gary"))
+                }
+                .padding(.vertical, 10)
+            } else if hasActiveBasket, let errorMsg = checkoutViewModel.billingSchemesErrorMessage,
+                      checkoutViewModel.billingSchemes.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(errorMsg)
+                        .font(.barlowRegular(size: 13))
+                        .foregroundColor(Color("Button_red"))
+                    Button("Retry") {
+                        if let basketId = resolvedActiveBasketId() {
+                            Task {
+                                await checkoutViewModel.fetchBillingSchemes(basketId: basketId, forceRefresh: true)
                             }
-                            
-                            // Method Icon
-                            Image(systemName: method.systemIcon)
-                                .font(.system(size: 17, weight: .regular))
-                                .foregroundColor(Color("app_black"))
-                                .frame(width: 24, height: 24)
-                            
-                            // Method Title & Subtitle
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(method.rawValue)
-                                    .font(.barlowBold(size: 15))
-                                    .foregroundColor(Color("app_black"))
-                                
-                                Text(method.subtitle(walletBalance: walletManager.giftWalletFunds))
-                                    .font(.barlowRegular(size: 13))
-                                    .foregroundColor(Color("text_gary"))
-                            }
-                            
-                            Spacer()
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 14)
-                        .background(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(isSelected ? Color(red: 0xFD / 255.0, green: 0xF5 / 255.0, blue: 0xF6 / 255.0) : Color.white)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(isSelected ? Color("Button_red") : Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: isSelected ? 1.5 : 1.2)
-                        )
                     }
-                    .buttonStyle(PlainButtonStyle())
+                    .font(.barlowBold(size: 13))
+                    .foregroundColor(Color("Button_red"))
+                }
+                .padding(.vertical, 6)
+            } else if hasActiveBasket && !checkoutViewModel.billingSchemes.isEmpty {
+                VStack(spacing: 8) {
+                    ForEach(checkoutViewModel.billingSchemes) { scheme in
+                        billingSchemeRow(scheme)
+                    }
+                }
+            } else {
+                // Fallback static cells when no OLO basket is attached (e.g. Preview / Group Order)
+                VStack(spacing: 8) {
+                    ForEach(availablePaymentMethods) { method in
+                        let isSelected = selectedPayment == method
+                        
+                        Button(action: {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                                selectedPayment = method
+                            }
+                        }) {
+                            HStack(spacing: 14) {
+                                ZStack {
+                                    Circle()
+                                        .stroke(isSelected ? Color("Button_red") : Color(red: 0xBE / 255.0, green: 0xB9 / 255.0, blue: 0xB0 / 255.0), lineWidth: 1.5)
+                                        .frame(width: 19, height: 19)
+                                    
+                                    if isSelected {
+                                        Circle()
+                                            .fill(Color("Button_red"))
+                                            .frame(width: 8.5, height: 8.5)
+                                    }
+                                }
+                                
+                                Image(systemName: method.systemIcon)
+                                    .font(.system(size: 17, weight: .regular))
+                                    .foregroundColor(Color("app_black"))
+                                    .frame(width: 24, height: 24)
+                                
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(method.rawValue)
+                                        .font(.barlowBold(size: 15))
+                                        .foregroundColor(Color("app_black"))
+                                    
+                                    Text(method.subtitle(walletBalance: walletManager.giftWalletFunds))
+                                        .font(.barlowRegular(size: 13))
+                                        .foregroundColor(Color("text_gary"))
+                                }
+                                
+                                Spacer()
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 14)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(isSelected ? Color(red: 0xFD / 255.0, green: 0xF5 / 255.0, blue: 0xF6 / 255.0) : Color.white)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(isSelected ? Color("Button_red") : Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: isSelected ? 1.5 : 1.2)
+                            )
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                    }
                 }
             }
             
-            // Caption (Matching Snap 1 & 2)
-            Text("No real charge is made. This prototype never collects card numbers.")
+            // Caption
+            Text(hasActiveBasket && !checkoutViewModel.billingSchemes.isEmpty
+                 ? "Payment options loaded for \(resolvedStoreDisplayName)."
+                 : "No real charge is made. This prototype never collects card numbers.")
                 .font(.barlowRegular(size: 12))
                 .foregroundColor(Color("text_gary"))
                 .lineSpacing(2)
@@ -1858,6 +1924,125 @@ struct CheckoutView: View {
                 )
                 .shadow(color: Color.black.opacity(0.03), radius: 6, x: 0, y: 2)
         )
+    }
+
+    private func billingSchemeRow(_ scheme: BillingScheme) -> some View {
+        let isSelected = checkoutViewModel.selectedBillingSchemeId == scheme.id
+        let activeAccounts = scheme.activeAccounts
+
+        let subtitleText: String = {
+            if let firstActive = activeAccounts.first {
+                if let bal = firstActive.balance?.balance, firstActive.balance?.success == true {
+                    return "\(firstActive.displayTitle) · Balance $\(String(format: "%.2f", bal))"
+                }
+                return firstActive.displayTitle
+            }
+            if scheme.supportsolopay == true {
+                return "Olo Pay supported"
+            }
+            if let firstFieldLabel = scheme.fields?.first?.label, !firstFieldLabel.isEmpty {
+                return "Enter \(firstFieldLabel)"
+            }
+            return scheme.type?.capitalized ?? "Available for this order"
+        }()
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Button(action: {
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                    checkoutViewModel.selectScheme(scheme)
+                }
+            }) {
+                HStack(spacing: 14) {
+                    ZStack {
+                        Circle()
+                            .stroke(isSelected ? Color("Button_red") : Color(red: 0xBE / 255.0, green: 0xB9 / 255.0, blue: 0xB0 / 255.0), lineWidth: 1.5)
+                            .frame(width: 19, height: 19)
+
+                        if isSelected {
+                            Circle()
+                                .fill(Color("Button_red"))
+                                .frame(width: 8.5, height: 8.5)
+                        }
+                    }
+
+                    Image(systemName: scheme.systemIcon)
+                        .font(.system(size: 17, weight: .regular))
+                        .foregroundColor(Color("app_black"))
+                        .frame(width: 24, height: 24)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(scheme.displayName)
+                            .font(.barlowBold(size: 15))
+                            .foregroundColor(Color("app_black"))
+
+                        Text(subtitleText)
+                            .font(.barlowRegular(size: 13))
+                            .foregroundColor(Color("text_gary"))
+                            .lineLimit(1)
+                    }
+
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 14)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(isSelected ? Color(red: 0xFD / 255.0, green: 0xF5 / 255.0, blue: 0xF6 / 255.0) : Color.white)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(isSelected ? Color("Button_red") : Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: isSelected ? 1.5 : 1.2)
+                )
+            }
+            .buttonStyle(PlainButtonStyle())
+
+            if isSelected && !activeAccounts.isEmpty {
+                VStack(spacing: 6) {
+                    ForEach(activeAccounts) { account in
+                        let isAccountSelected = checkoutViewModel.selectedBillingAccountId == account.accountid
+                        Button(action: {
+                            withAnimation(.spring(response: 0.2, dampingFraction: 0.8)) {
+                                checkoutViewModel.selectedBillingAccountId = account.accountid
+                            }
+                        }) {
+                            HStack(spacing: 10) {
+                                Image(systemName: isAccountSelected ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 15))
+                                    .foregroundColor(isAccountSelected ? Color("Button_red") : Color("text_gary"))
+
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(account.displayTitle)
+                                        .font(.barlowSemiBold(size: 13.5))
+                                        .foregroundColor(Color("app_black"))
+
+                                    if let exp = account.expiration, !exp.isEmpty {
+                                        Text("Exp \(exp)")
+                                            .font(.barlowRegular(size: 11.5))
+                                            .foregroundColor(Color("text_gary"))
+                                    }
+                                }
+
+                                Spacer()
+
+                                if let bal = account.balance?.balance, account.balance?.success == true {
+                                    Text(String(format: "$%.2f", bal))
+                                        .font(.barlowBold(size: 13))
+                                        .foregroundColor(Color("kale_green"))
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(Color(red: 0xFA / 255.0, green: 0xF7 / 255.0, blue: 0xF2 / 255.0))
+                            )
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                    }
+                }
+                .padding(.leading, 18)
+            }
+        }
     }
     
     // MARK: - 7. ORDER SUMMARY Card
@@ -2024,7 +2209,7 @@ struct CheckoutView: View {
                         .font(.barlowBold(size: 14.5))
                         .foregroundColor(Color("app_black"))
                     
-                    Text(selectedPayment.rawValue)
+                    Text(selectedPaymentDisplayName)
                         .font(.barlowRegular(size: 12))
                         .foregroundColor(Color("text_gary"))
                 }
