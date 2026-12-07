@@ -23,6 +23,10 @@ final class CheckoutViewModel: ObservableObject {
     @Published var billingSchemesErrorMessage: String?
     @Published private(set) var loadedBasketId: String?
 
+    @Published var refreshingBillingSchemeIds: Set<Int64> = []
+    @Published var billingSchemeDetailErrorMessage: String?
+    @Published var activeBillingSchemeDetail: BillingScheme?
+
     var selectedBillingScheme: BillingScheme? {
         guard let selectedBillingSchemeId else { return billingSchemes.first }
         return billingSchemes.first(where: { $0.id == selectedBillingSchemeId }) ?? billingSchemes.first
@@ -88,8 +92,96 @@ final class CheckoutViewModel: ObservableObject {
         }
     }
 
+    // MARK: - Retrieve Single Billing Scheme
+
+    @discardableResult
+    func fetchBillingScheme(
+        basketId: String,
+        billingSchemeId: Int64
+    ) async -> BillingScheme? {
+        let trimmedBasketId = basketId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedBasketId.isEmpty else {
+            billingSchemeDetailErrorMessage = "Invalid basket ID."
+            return nil
+        }
+
+        guard billingSchemeId > 0 else {
+            billingSchemeDetailErrorMessage = "Invalid billing scheme ID."
+            return nil
+        }
+
+        guard !refreshingBillingSchemeIds.contains(billingSchemeId) else { return nil }
+
+        refreshingBillingSchemeIds.insert(billingSchemeId)
+        billingSchemeDetailErrorMessage = nil
+
+        defer {
+            refreshingBillingSchemeIds.remove(billingSchemeId)
+        }
+
+        do {
+            let refreshedScheme = try await LSNetworkManager.shared.retrieveBillingScheme(
+                basketId: trimmedBasketId,
+                billingSchemeId: billingSchemeId
+            )
+
+            guard !Task.isCancelled else { return nil }
+
+            activeBillingSchemeDetail = refreshedScheme
+            billingSchemeDetailErrorMessage = nil
+
+            if let existingIndex = billingSchemes.firstIndex(where: { $0.id == refreshedScheme.id }) {
+                billingSchemes[existingIndex] = refreshedScheme
+            } else {
+                billingSchemes.append(refreshedScheme)
+            }
+
+            if selectedBillingSchemeId == refreshedScheme.id {
+                let activeAccounts = refreshedScheme.activeAccounts
+                if let currentAccountId = selectedBillingAccountId,
+                   activeAccounts.contains(where: { $0.accountid == currentAccountId }) {
+                    // Preserve the user's current active account selection
+                } else {
+                    selectedBillingAccountId = (
+                        activeAccounts.first(where: { $0.isdefault == true }) ?? activeAccounts.first
+                    )?.accountid
+                }
+            }
+
+            LSLogger.info(
+                """
+                Billing Scheme Loaded:
+                Basket ID: \(trimmedBasketId)
+                Scheme ID: \(refreshedScheme.id)
+                Name: \(refreshedScheme.displayName)
+                Accounts: \(refreshedScheme.accounts?.count ?? 0)
+                """
+            )
+
+            return refreshedScheme
+        } catch is CancellationError {
+            return nil
+        } catch let error as LSNetworkError {
+            billingSchemeDetailErrorMessage = error.customerDisplayMessage
+            LSLogger.error(
+                "Retrieve Billing Scheme API Error: status=\(error.statusCode.map(String.init) ?? "n/a"), OLO num=\(error.oloErrorNumber.map(String.init) ?? "none")"
+            )
+            return nil
+        } catch is URLError {
+            billingSchemeDetailErrorMessage = "Please check your internet connection."
+            LSLogger.error("Retrieve Billing Scheme API Error: offline")
+            return nil
+        } catch {
+            billingSchemeDetailErrorMessage = error.localizedDescription
+            LSLogger.error("Retrieve Billing Scheme API Error: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
     func selectScheme(_ scheme: BillingScheme) {
         selectedBillingSchemeId = scheme.id
+        activeBillingSchemeDetail = scheme
+        billingSchemeDetailErrorMessage = nil
         if let activeDefault = scheme.activeAccounts.first(where: { $0.isdefault == true }) ?? scheme.activeAccounts.first {
             selectedBillingAccountId = activeDefault.accountid
         } else {
@@ -104,6 +196,9 @@ final class CheckoutViewModel: ObservableObject {
         isLoadingBillingSchemes = false
         billingSchemesErrorMessage = nil
         loadedBasketId = nil
+        refreshingBillingSchemeIds.removeAll()
+        billingSchemeDetailErrorMessage = nil
+        activeBillingSchemeDetail = nil
     }
 
     private func syncDefaultSelection(from schemes: [BillingScheme]) {

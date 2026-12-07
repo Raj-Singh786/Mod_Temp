@@ -1928,6 +1928,7 @@ struct CheckoutView: View {
 
     private func billingSchemeRow(_ scheme: BillingScheme) -> some View {
         let isSelected = checkoutViewModel.selectedBillingSchemeId == scheme.id
+        let isRefreshing = checkoutViewModel.refreshingBillingSchemeIds.contains(scheme.id)
         let activeAccounts = scheme.activeAccounts
 
         let subtitleText: String = {
@@ -1947,100 +1948,149 @@ struct CheckoutView: View {
         }()
 
         return VStack(alignment: .leading, spacing: 8) {
-            Button(action: {
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                    checkoutViewModel.selectScheme(scheme)
-                }
-            }) {
-                HStack(spacing: 14) {
-                    ZStack {
-                        Circle()
-                            .stroke(isSelected ? Color("Button_red") : Color(red: 0xBE / 255.0, green: 0xB9 / 255.0, blue: 0xB0 / 255.0), lineWidth: 1.5)
-                            .frame(width: 19, height: 19)
-
-                        if isSelected {
-                            Circle()
-                                .fill(Color("Button_red"))
-                                .frame(width: 8.5, height: 8.5)
-                        }
+            HStack(spacing: 10) {
+                Button(action: {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                        checkoutViewModel.selectScheme(scheme)
                     }
-
-                    Image(systemName: scheme.systemIcon)
-                        .font(.system(size: 17, weight: .regular))
-                        .foregroundColor(Color("app_black"))
-                        .frame(width: 24, height: 24)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(scheme.displayName)
-                            .font(.barlowBold(size: 15))
-                            .foregroundColor(Color("app_black"))
-
-                        Text(subtitleText)
-                            .font(.barlowRegular(size: 13))
-                            .foregroundColor(Color("text_gary"))
-                            .lineLimit(1)
-                    }
-
-                    Spacer()
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 14)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(isSelected ? Color(red: 0xFD / 255.0, green: 0xF5 / 255.0, blue: 0xF6 / 255.0) : Color.white)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(isSelected ? Color("Button_red") : Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: isSelected ? 1.5 : 1.2)
-                )
-            }
-            .buttonStyle(PlainButtonStyle())
-
-            if isSelected && !activeAccounts.isEmpty {
-                VStack(spacing: 6) {
-                    ForEach(activeAccounts) { account in
-                        let isAccountSelected = checkoutViewModel.selectedBillingAccountId == account.accountid
-                        Button(action: {
-                            withAnimation(.spring(response: 0.2, dampingFraction: 0.8)) {
-                                checkoutViewModel.selectedBillingAccountId = account.accountid
-                            }
-                        }) {
-                            HStack(spacing: 10) {
-                                Image(systemName: isAccountSelected ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 15))
-                                    .foregroundColor(isAccountSelected ? Color("Button_red") : Color("text_gary"))
-
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(account.displayTitle)
-                                        .font(.barlowSemiBold(size: 13.5))
-                                        .foregroundColor(Color("app_black"))
-
-                                    if let exp = account.expiration, !exp.isEmpty {
-                                        Text("Exp \(exp)")
-                                            .font(.barlowRegular(size: 11.5))
-                                            .foregroundColor(Color("text_gary"))
-                                    }
-                                }
-
-                                Spacer()
-
-                                if let bal = account.balance?.balance, account.balance?.success == true {
-                                    Text(String(format: "$%.2f", bal))
-                                        .font(.barlowBold(size: 13))
-                                        .foregroundColor(Color("kale_green"))
-                                }
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(Color(red: 0xFA / 255.0, green: 0xF7 / 255.0, blue: 0xF2 / 255.0))
+                    if let basketId = resolvedActiveBasketId() {
+                        Task {
+                            await checkoutViewModel.fetchBillingScheme(
+                                basketId: basketId,
+                                billingSchemeId: scheme.id
                             )
                         }
-                        .buttonStyle(PlainButtonStyle())
                     }
+                }) {
+                    HStack(spacing: 14) {
+                        ZStack {
+                            Circle()
+                                .stroke(isSelected ? Color("Button_red") : Color(red: 0xBE / 255.0, green: 0xB9 / 255.0, blue: 0xB0 / 255.0), lineWidth: 1.5)
+                                .frame(width: 19, height: 19)
+
+                            if isSelected {
+                                Circle()
+                                    .fill(Color("Button_red"))
+                                    .frame(width: 8.5, height: 8.5)
+                            }
+                        }
+
+                        Image(systemName: scheme.systemIcon)
+                            .font(.system(size: 17, weight: .regular))
+                            .foregroundColor(Color("app_black"))
+                            .frame(width: 24, height: 24)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(scheme.displayName)
+                                .font(.barlowBold(size: 15))
+                                .foregroundColor(Color("app_black"))
+
+                            Text(subtitleText)
+                                .font(.barlowRegular(size: 13))
+                                .foregroundColor(Color("text_gary"))
+                                .lineLimit(1)
+                        }
+
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
                 }
-                .padding(.leading, 18)
+                .buttonStyle(PlainButtonStyle())
+
+                if isRefreshing {
+                    ProgressView()
+                        .scaleEffect(0.75)
+                        .tint(Color("Button_red"))
+                } else if isSelected, let basketId = resolvedActiveBasketId() {
+                    Button(action: {
+                        Task {
+                            await checkoutViewModel.fetchBillingScheme(
+                                basketId: basketId,
+                                billingSchemeId: scheme.id
+                            )
+                        }
+                    }) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(Color("Button_red"))
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 14)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(isSelected ? Color(red: 0xFD / 255.0, green: 0xF5 / 255.0, blue: 0xF6 / 255.0) : Color.white)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(isSelected ? Color("Button_red") : Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDC / 255.0), lineWidth: isSelected ? 1.5 : 1.2)
+            )
+
+            if isSelected {
+                if !activeAccounts.isEmpty {
+                    VStack(spacing: 6) {
+                        ForEach(activeAccounts) { account in
+                            let isAccountSelected = checkoutViewModel.selectedBillingAccountId == account.accountid
+                            Button(action: {
+                                withAnimation(.spring(response: 0.2, dampingFraction: 0.8)) {
+                                    checkoutViewModel.selectedBillingAccountId = account.accountid
+                                }
+                            }) {
+                                HStack(spacing: 10) {
+                                    Image(systemName: isAccountSelected ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 15))
+                                        .foregroundColor(isAccountSelected ? Color("Button_red") : Color("text_gary"))
+
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(account.displayTitle)
+                                            .font(.barlowSemiBold(size: 13.5))
+                                            .foregroundColor(Color("app_black"))
+
+                                        if let exp = account.expiration, !exp.isEmpty {
+                                            Text("Exp \(exp)")
+                                                .font(.barlowRegular(size: 11.5))
+                                                .foregroundColor(Color("text_gary"))
+                                        }
+                                    }
+
+                                    Spacer()
+
+                                    if let bal = account.balance?.balance, account.balance?.success == true {
+                                        Text(String(format: "$%.2f", bal))
+                                            .font(.barlowBold(size: 13))
+                                            .foregroundColor(Color("kale_green"))
+                                    }
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 9)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(Color(red: 0xFA / 255.0, green: 0xF7 / 255.0, blue: 0xF2 / 255.0))
+                                )
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                        }
+                    }
+                    .padding(.leading, 18)
+                }
+
+                if scheme.requiresCvvRevalidation {
+                    Text("CVV verification required before placing order.")
+                        .font(.barlowRegular(size: 11.5))
+                        .foregroundColor(Color("text_gary"))
+                        .padding(.leading, 18)
+                }
+
+                if let detailError = checkoutViewModel.billingSchemeDetailErrorMessage, !detailError.isEmpty {
+                    Text(detailError)
+                        .font(.barlowRegular(size: 11.5))
+                        .foregroundColor(Color("Button_red"))
+                        .padding(.leading, 18)
+                }
             }
         }
     }

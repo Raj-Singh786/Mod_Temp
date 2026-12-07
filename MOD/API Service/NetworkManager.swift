@@ -101,6 +101,10 @@ struct LSAPIEndpoints {
         return "baskets/\(basketId)/billingschemes"
     }
 
+    static func retrieveBillingScheme(basketId: String, billingSchemeId: Int64) -> String {
+        return "baskets/\(basketId)/billingschemes/\(billingSchemeId)"
+    }
+
     static func getEstimatedLeadTimes() -> String {
         return "restaurants/capacity/leadtimes"
     }
@@ -585,6 +589,20 @@ final class LSNetworkManager {
     func retriveBillingScheme(basketId: String) async throws -> BillingOptionModel {
         return try await get(
             LSAPIEndpoints.retrieveBillingSchemes(basketId: basketId),
+            parameters: nil,
+            apiType: .olo
+        )
+    }
+
+    func retrieveBillingScheme(
+        basketId: String,
+        billingSchemeId: Int64
+    ) async throws -> BillingScheme {
+        return try await get(
+            LSAPIEndpoints.retrieveBillingScheme(
+                basketId: basketId,
+                billingSchemeId: billingSchemeId
+            ),
             parameters: nil,
             apiType: .olo
         )
