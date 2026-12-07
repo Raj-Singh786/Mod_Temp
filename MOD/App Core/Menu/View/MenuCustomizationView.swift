@@ -240,7 +240,7 @@ struct MenuCustomizationView: View {
     @State private var selectedModifierOptionsByGroup: [Int64: [Int64]] = [:]
     @State private var apiOptionAmounts: [Int64: ToppingAmount] = [:]
     @State private var initializedModifierKey: String = ""
-    @StateObject private var pizzaBuilderViewModel = PizzaBuilderViewModel()
+    @StateObject private var pizzaBuilderViewModel = PizzaBuilderViewModel(pizzaSize: .small)
     
     // MARK: - Initializer Supporting API Product Customization
     
@@ -496,16 +496,31 @@ struct MenuCustomizationView: View {
                     }
                 }
             } else {
-                for (optIdx, opt) in options.enumerated() where opt.isDefault == true {
-                    chosen.append(effectiveOptionId(for: opt, groupId: groupId, index: optIdx))
-                }
-                let minRequired = minSelectCount(for: group)
-                if chosen.count < minRequired {
-                    for (optIdx, opt) in options.enumerated() {
-                        let optId = effectiveOptionId(for: opt, groupId: groupId, index: optIdx)
-                        if !chosen.contains(optId) {
-                            chosen.append(optId)
-                            if chosen.count >= minRequired { break }
+                let descLower = (group.description ?? "").lowercased()
+                let isSizeGroup = descLower.contains("size")
+
+                if isSizeGroup {
+                    if let miniMatch = options.enumerated().first(where: {
+                        ($0.element.name ?? "").lowercased().contains("mini")
+                    }) {
+                        chosen.append(effectiveOptionId(for: miniMatch.element, groupId: groupId, index: miniMatch.offset))
+                    } else if let defaultMatch = options.enumerated().first(where: { $0.element.isDefault == true }) {
+                        chosen.append(effectiveOptionId(for: defaultMatch.element, groupId: groupId, index: defaultMatch.offset))
+                    } else if let firstOption = options.first {
+                        chosen.append(effectiveOptionId(for: firstOption, groupId: groupId, index: 0))
+                    }
+                } else if isSalad {
+                    for (optIdx, opt) in options.enumerated() where opt.isDefault == true {
+                        chosen.append(effectiveOptionId(for: opt, groupId: groupId, index: optIdx))
+                    }
+                    let minRequired = minSelectCount(for: group)
+                    if chosen.count < minRequired {
+                        for (optIdx, opt) in options.enumerated() {
+                            let optId = effectiveOptionId(for: opt, groupId: groupId, index: optIdx)
+                            if !chosen.contains(optId) {
+                                chosen.append(optId)
+                                if chosen.count >= minRequired { break }
+                            }
                         }
                     }
                 }
@@ -562,6 +577,9 @@ struct MenuCustomizationView: View {
         selectedModifierOptionsByGroup = initialSelections
         apiOptionAmounts = [:]
         initializedModifierKey = key
+        if !isSalad {
+            isCustomBuildActive = true
+        }
         syncPizzaBuilderFromAPISelections()
     }
 
@@ -873,6 +891,11 @@ struct MenuCustomizationView: View {
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
+        }
+        .onAppear {
+            if !isSalad {
+                isCustomBuildActive = true
+            }
         }
         .task(id: resolvedProductId) {
             guard let id = resolvedProductId else { return }

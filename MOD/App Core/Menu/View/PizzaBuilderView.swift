@@ -11,6 +11,14 @@ struct PizzaBuilderView: View {
     @ObservedObject var viewModel: PizzaBuilderViewModel
     var baseDiameter: CGFloat = PizzaBuilderConfig.Layout.defaultCanvasDiameter
     var showsStatusPill: Bool = true
+    var rotatesWhenIngredientsSelected: Bool = true
+
+    @State private var accumulatedRotationDegrees: Double = 0
+    @State private var rotationStartDate: Date? = nil
+
+    private var shouldRotateSlowly: Bool {
+        rotatesWhenIngredientsSelected && !viewModel.selectionsByID.isEmpty
+    }
 
     private var effectiveDiameter: CGFloat {
         baseDiameter * viewModel.pizzaSize.diameterMultiplier
@@ -50,75 +58,24 @@ struct PizzaBuilderView: View {
     var body: some View {
         VStack(spacing: 12) {
             ZStack {
-                // 1. Crust (Bottom Layer)
-                CrustLayerView(
-                    crust: crustSelection?.ingredient ?? PizzaIngredientCatalog.crusts.first,
-                    diameter: effectiveDiameter
-                )
+                // Stationary ambient drop shadow under the rotating pizza
+                Circle()
+                    .fill(Color.black.opacity(PizzaBuilderConfig.Shadows.crustShadowOpacity))
+                    .frame(width: effectiveDiameter * 0.94, height: effectiveDiameter * 0.94)
+                    .offset(y: PizzaBuilderConfig.Shadows.crustShadowOffsetY)
+                    .blur(radius: PizzaBuilderConfig.Shadows.crustShadowRadius)
 
-                // 2. Base Sauces
-                ZStack {
-                    ForEach(baseSauceSelections) { selection in
-                        BaseSauceLayerView(
-                            selection: selection,
-                            sauceDiameter: sauceDiameter
-                        )
-                    }
-                }
-                .frame(width: sauceDiameter, height: sauceDiameter)
-                .clipShape(Circle())
+                TimelineView(.animation(paused: !shouldRotateSlowly)) { timeline in
+                    let liveDelta: Double = {
+                        guard shouldRotateSlowly, let start = rotationStartDate else { return 0 }
+                        return max(0, timeline.date.timeIntervalSince(start))
+                            * PizzaBuilderConfig.Animation.slowRotationDegreesPerSecond
+                    }()
+                    let currentAngle = (accumulatedRotationDegrees + liveDelta)
+                        .truncatingRemainder(dividingBy: 360.0)
 
-                // 3. Melted Cheese Cream Base
-                ZStack {
-                    ForEach(meltedCheeseSelections) { selection in
-                        MeltedCheeseWashView(
-                            selection: selection,
-                            sauceDiameter: sauceDiameter
-                        )
-                    }
-                }
-                .frame(width: sauceDiameter, height: sauceDiameter)
-                .clipShape(Circle())
-
-                // 4-6. Shreds, Meats, Veggies, Herbs/Spices, Fresh Arugula
-                if viewModel.shouldUseCanvasRendering {
-                    PizzaCanvasPiecesLayer(
-                        layers: nonCanvasPieceLayers,
-                        pizzaDiameter: effectiveDiameter,
-                        sauceDiameter: sauceDiameter
-                    )
-                    .frame(width: sauceDiameter, height: sauceDiameter)
-                    .clipShape(Circle())
-                } else {
-                    ZStack {
-                        ForEach(nonCanvasPieceLayers) { layer in
-                            ToppingPieceLayerView(
-                                layer: layer,
-                                pizzaDiameter: effectiveDiameter,
-                                sauceDiameter: sauceDiameter
-                            )
-                        }
-                    }
-                    .frame(width: sauceDiameter, height: sauceDiameter)
-                    .clipShape(Circle())
-                }
-
-                // 7. Finishing Drizzles (Top Layer)
-                ZStack {
-                    ForEach(finisherDrizzleSelections) { selection in
-                        AnimatedDrizzleView(
-                            ingredient: selection.ingredient,
-                            amount: selection.amount,
-                            placement: selection.placement,
-                            sauceDiameter: sauceDiameter
-                        )
-                    }
-                }
-                .frame(width: sauceDiameter, height: sauceDiameter)
-                .clipShape(Circle())
-
-                if viewModel.hasAnyHalfPlacement {
-                    HalfDividerOverlay(diameter: sauceDiameter)
+                    pizzaPieLayers
+                        .rotationEffect(.degrees(currentAngle))
                 }
             }
             .frame(width: effectiveDiameter, height: effectiveDiameter)
@@ -129,12 +86,106 @@ struct PizzaBuilderView: View {
                 ),
                 value: viewModel.pizzaSize
             )
+            .onAppear {
+                if shouldRotateSlowly, rotationStartDate == nil {
+                    rotationStartDate = Date()
+                }
+            }
+            .onChange(of: shouldRotateSlowly) { isRotating in
+                if isRotating {
+                    rotationStartDate = Date()
+                } else {
+                    if let start = rotationStartDate {
+                        let elapsed = max(0, Date().timeIntervalSince(start))
+                        let delta = elapsed * PizzaBuilderConfig.Animation.slowRotationDegreesPerSecond
+                        accumulatedRotationDegrees = (accumulatedRotationDegrees + delta)
+                            .truncatingRemainder(dividingBy: 360.0)
+                    }
+                    rotationStartDate = nil
+                }
+            }
 
             if showsStatusPill {
                 statusFooter
             }
         }
         .padding(.vertical, showsStatusPill ? 8 : 0)
+    }
+
+    private var pizzaPieLayers: some View {
+        ZStack {
+            // 1. Crust (Bottom Layer)
+            CrustLayerView(
+                crust: crustSelection?.ingredient ?? PizzaIngredientCatalog.crusts.first,
+                diameter: effectiveDiameter
+            )
+
+            // 2. Base Sauces
+            ZStack {
+                ForEach(baseSauceSelections) { selection in
+                    BaseSauceLayerView(
+                        selection: selection,
+                        sauceDiameter: sauceDiameter
+                    )
+                }
+            }
+            .frame(width: sauceDiameter, height: sauceDiameter)
+            .clipShape(Circle())
+
+            // 3. Melted Cheese Cream Base
+            ZStack {
+                ForEach(meltedCheeseSelections) { selection in
+                    MeltedCheeseWashView(
+                        selection: selection,
+                        sauceDiameter: sauceDiameter
+                    )
+                }
+            }
+            .frame(width: sauceDiameter, height: sauceDiameter)
+            .clipShape(Circle())
+
+            // 4-6. Shreds, Meats, Veggies, Herbs/Spices, Fresh Arugula
+            if viewModel.shouldUseCanvasRendering {
+                PizzaCanvasPiecesLayer(
+                    layers: nonCanvasPieceLayers,
+                    pizzaDiameter: effectiveDiameter,
+                    sauceDiameter: sauceDiameter
+                )
+                .frame(width: sauceDiameter, height: sauceDiameter)
+                .clipShape(Circle())
+            } else {
+                ZStack {
+                    ForEach(nonCanvasPieceLayers) { layer in
+                        ToppingPieceLayerView(
+                            layer: layer,
+                            pizzaDiameter: effectiveDiameter,
+                            sauceDiameter: sauceDiameter
+                        )
+                    }
+                }
+                .frame(width: sauceDiameter, height: sauceDiameter)
+                .clipShape(Circle())
+            }
+
+            // 7. Finishing Drizzles (Top Layer)
+            ZStack {
+                ForEach(finisherDrizzleSelections) { selection in
+                    AnimatedDrizzleView(
+                        ingredient: selection.ingredient,
+                        amount: selection.amount,
+                        placement: selection.placement,
+                        sauceDiameter: sauceDiameter
+                    )
+                }
+            }
+            .frame(width: sauceDiameter, height: sauceDiameter)
+            .clipShape(Circle())
+
+            if viewModel.hasAnyHalfPlacement {
+                HalfDividerOverlay(diameter: sauceDiameter)
+            }
+        }
+        .frame(width: effectiveDiameter, height: effectiveDiameter)
     }
 
     private var statusFooter: some View {
@@ -210,12 +261,6 @@ private struct CrustLayerView: View {
         let sauceDiameter = diameter * PizzaBuilderConfig.Layout.sauceAreaRatio
 
         ZStack {
-            Circle()
-                .fill(Color.black.opacity(PizzaBuilderConfig.Shadows.crustShadowOpacity))
-                .frame(width: diameter * 0.94, height: diameter * 0.94)
-                .offset(y: PizzaBuilderConfig.Shadows.crustShadowOffsetY)
-                .blur(radius: PizzaBuilderConfig.Shadows.crustShadowRadius)
-
             if let photo = crustPhoto {
                 Image(uiImage: photo)
                     .resizable()

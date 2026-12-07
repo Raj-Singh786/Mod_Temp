@@ -208,6 +208,7 @@ enum PizzaBuilderConfig {
         static let maxTotalStaggerDelay: Double = 0.26
         static let drizzleDrawDuration: Double = 0.55
         static let sauceTransitionDuration: Double = 0.30
+        static let slowRotationDegreesPerSecond: Double = 8.0
     }
 
     enum Drizzle {
