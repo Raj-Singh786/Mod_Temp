@@ -240,6 +240,7 @@ struct MenuCustomizationView: View {
     @State private var selectedModifierOptionsByGroup: [Int64: [Int64]] = [:]
     @State private var apiOptionAmounts: [Int64: ToppingAmount] = [:]
     @State private var initializedModifierKey: String = ""
+    @StateObject private var pizzaBuilderViewModel = PizzaBuilderViewModel()
     
     // MARK: - Initializer Supporting API Product Customization
     
@@ -561,6 +562,7 @@ struct MenuCustomizationView: View {
         selectedModifierOptionsByGroup = initialSelections
         apiOptionAmounts = [:]
         initializedModifierKey = key
+        syncPizzaBuilderFromAPISelections()
     }
 
     private func toggleOption(_ optionId: Int64, in group: ModifierOptionGroup, groupId: Int64) {
@@ -677,6 +679,36 @@ struct MenuCustomizationView: View {
                 amount: amount
             )
         }
+    }
+
+    private var builderPizzaSize: PizzaBuilderSize {
+        switch canvasPizzaSize {
+        case .mini: return .small
+        case .mod: return .medium
+        case .mega: return .large
+        }
+    }
+
+    private func builderIngredientAmount(for amount: ToppingAmount) -> IngredientAmount {
+        switch amount {
+        case .light: return .light
+        case .regular: return .regular
+        case .extra: return .extra
+        }
+    }
+
+    private func syncPizzaBuilderFromAPISelections() {
+        pizzaBuilderViewModel.pizzaSize = builderPizzaSize
+
+        let mapped = selectedAPIOptionEntries.compactMap { entry -> (group: ModifierOptionGroup, option: ModifierOption, amount: IngredientAmount, placement: IngredientPlacement)? in
+            let groupName = (entry.group.description ?? "").lowercased()
+            if groupName.contains("size") {
+                return nil
+            }
+            let amount = builderIngredientAmount(for: apiOptionAmounts[entry.optionId] ?? .regular)
+            return (entry.group, entry.option, amount, .whole)
+        }
+        pizzaBuilderViewModel.syncFromAPIModifierSelections(selectedOptions: mapped)
     }
 
     private var isSelectedBuildVegetarian: Bool {
@@ -856,6 +888,12 @@ struct MenuCustomizationView: View {
         .onChange(of: menuViewModel.productModifiers?.optionGroups?.count ?? 0) { _ in
             initializeDefaultSelectionsIfNeeded()
         }
+        .onChange(of: selectedModifierOptionsByGroup) { _ in
+            syncPizzaBuilderFromAPISelections()
+        }
+        .onChange(of: apiOptionAmounts) { _ in
+            syncPizzaBuilderFromAPISelections()
+        }
         .alert(isEditingBasketProduct ? "Unable to Update Item" : "Unable to Add to Cart", isPresented: $showBasketErrorAlert) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -927,14 +965,11 @@ struct MenuCustomizationView: View {
                     .frame(height: 235)
                 
                 if isCustomBuildActive {
-                    // Real-Time Animated Pizza Canvas driven purely by API selections
-                    InteractivePizzaCanvasView(
-                        selectedSauceId: canvasSauceId,
-                        saucePortion: .whole,
-                        sauceAmount: .regular,
-                        toppings: canvasToppings,
-                        recipeStyle: showRecipeStyle ? recipeStyle : .whole,
-                        pizzaSize: canvasPizzaSize
+                    // Real-Time Live Pizza Preparation driven by API selections
+                    PizzaBuilderView(
+                        viewModel: pizzaBuilderViewModel,
+                        baseDiameter: 184,
+                        showsStatusPill: false
                     )
                     .transition(.asymmetric(
                         insertion: .scale(scale: 0.94).combined(with: .opacity),
