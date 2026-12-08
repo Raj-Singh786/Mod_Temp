@@ -69,49 +69,49 @@ struct LSAPIEndpoints {
     }
     
     
-
-   
-    
-    
-     static func retrieveBasket(basketId: String) -> String {
+    static func retrieveBasket(basketId: String) -> String {
          return "baskets/\(basketId)"
      }
+    
 
     static func updateProductInBasket(basketId: String, basketProductId: Int64) -> String {
         return "baskets/\(basketId)/products/\(basketProductId)"
     }
+    
 
     static func removeProductFromBasket(basketId: String, basketProductId: Int64) -> String {
         return "baskets/\(basketId)/products/\(basketProductId)"
     }
+    
 
     static func timeWanted(basketId: String) -> String {
         return "baskets/\(basketId)/timewanted"
     }
+    
 
     static func retrieveCrossSellItems(basketId: String) -> String {
         return "baskets/\(basketId)/upsell"
     }
+    
 
     static func transferBasket(basketId: String) -> String {
         return "baskets/\(basketId)/transfer"
     }
+    
 
     static func retrieveBillingSchemes(basketId: String) -> String {
         return "baskets/\(basketId)/billingschemes"
     }
+    
 
     static func retrieveBillingScheme(basketId: String, billingSchemeId: Int64) -> String {
         return "baskets/\(basketId)/billingschemes/\(billingSchemeId)"
     }
+    
 
     static func getEstimatedLeadTimes() -> String {
         return "restaurants/capacity/leadtimes"
     }
-    
-    
-    
-    
 }
 
 
