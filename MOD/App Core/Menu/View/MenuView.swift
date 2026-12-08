@@ -160,6 +160,7 @@ struct MenuView: View {
     @ObservedObject private var coordinator = MenuCoordinator.shared
     @ObservedObject private var groupManager = GroupOrderManager.shared
     @ObservedObject private var homeViewModel = HomeViewModel.shared
+    @ObservedObject private var cartManager = CartManager.shared
     
     // MARK: - Configuration
     
@@ -243,6 +244,11 @@ struct MenuView: View {
         }
         return homeViewModel.nearestRestaurant?.displayName ?? "Select a store"
     }
+
+    private var shortStoreName: String {
+        let trimmed = displayedStoreName.components(separatedBy: ",").first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? displayedStoreName : trimmed
+    }
     
     // MARK: - Body
     
@@ -259,13 +265,10 @@ struct MenuView: View {
                 ScrollViewReader { scrollProxy in
                     ScrollView(showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 16) {
-                            // 1. Order Setup / Group Order Banner Card (Snapshot media_1794984669960_ac7c15cc.png)
+                            // 1. Group Order Banner Card (when in group ordering session)
                             if let session = groupManager.currentSession {
                                 groupOrderBannerCard(session: session)
                                     .transition(.opacity.combined(with: .move(edge: .top)))
-                            } else {
-                                orderModeCard
-                                    .transition(.opacity)
                             }
                             
                             // 2. MENU Title & Store Info
@@ -481,215 +484,133 @@ struct MenuView: View {
     // MARK: - Top Navigation Bar
     
     private var topNavigationBar: some View {
-        ZStack {
-            // Center: Screen Title
-            Text("Menu")
-                .font(.barlowBold(size: 18))
-                .foregroundColor(Color("app_black"))
-            
-            // Left & Right Bar Buttons
-            HStack {
-                if showDismissButton {
-                    Button(action: {
-                        dismiss()
-                    }) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundColor(Color("app_black"))
-                            .frame(width: 36, height: 36)
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                // Left: Optional Back Button + MOD Shield Logo
+                HStack(spacing: 6) {
+                    if showDismissButton {
+                        Button(action: {
+                            dismiss()
+                        }) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundColor(Color("app_black"))
+                                .frame(width: 28, height: 34)
+                        }
+                        .buttonStyle(PlainButtonStyle())
                     }
-                    .buttonStyle(PlainButtonStyle())
+
+                    Image("app_logo")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 34, height: 38)
+                        .accessibilityLabel("MOD Pizza Logo")
                 }
-                
-                Spacer()
-                
-                HStack(spacing: 16) {
-                    // Profile / Star Button (Person icon when guest, Star icon when logged in)
-                    TopProfileOrStarButton(action: onProfileTap, iconSize: 20)
-                    
-                    // Cart Icon with Live Item Count Badge
-                    TopCartButton(action: {
+
+                // Center: Cylindrical Store & Delivery/Pickup Selector Bar
+                Button(action: {
+                    orderSetupInitialTab = selectedOrderType
+                    orderSetupAutoScrollToWhen = false
+                    showOrderSetup = true
+                }) {
+                    HStack(spacing: 8) {
+                        Image(systemName: selectedOrderType == 1 ? "box.truck" : "bag")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(Color("Button_red"))
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            (
+                                Text(selectedOrderType == 1 ? "Delivery" : "Pickup")
+                                    .font(.barlowBold(size: 12.5))
+                                    .foregroundColor(Color("app_black"))
+                                + Text(" · \(shortStoreName)")
+                                    .font(.barlowRegular(size: 12.5))
+                                    .foregroundColor(Color("app_black"))
+                            )
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                            Text(whenText)
+                                .font(.barlowRegular(size: 11))
+                                .foregroundColor(Color("text_gary"))
+                                .lineLimit(1)
+                        }
+
+                        Spacer(minLength: 2)
+
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(Color("app_black"))
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(
+                        Capsule()
+                            .fill(Color.white)
+                    )
+                    .overlay(
+                        Capsule()
+                            .stroke(Color(red: 0xE6 / 255.0, green: 0xDF / 255.0, blue: 0xD6 / 255.0), lineWidth: 1.0)
+                    )
+                    .shadow(color: Color.black.opacity(0.04), radius: 4, x: 0, y: 1)
+                }
+                .buttonStyle(PlainButtonStyle())
+
+                // Right: Circular Profile/Star & Circular Red Cart Buttons
+                HStack(spacing: 8) {
+                    TopProfileOrStarButton(action: onProfileTap, iconSize: 16)
+                        .frame(width: 38, height: 38)
+                        .background(
+                            Circle()
+                                .fill(Color.white)
+                                .overlay(
+                                    Circle()
+                                        .stroke(Color(red: 0xE6 / 255.0, green: 0xDF / 255.0, blue: 0xD6 / 255.0), lineWidth: 1.0)
+                                )
+                        )
+
+                    Button(action: {
                         if let onCartTap = onCartTap {
                             onCartTap()
                         } else {
                             CartManager.shared.showCartSheet = true
                             NotificationCenter.default.post(name: .showCartNotification, object: nil)
                         }
-                    })
-                }
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 4)
-        .padding(.bottom, 8)
-        .background(Color("app_background"))
-    }
-    
-    // MARK: - Order Mode & Store Selector Card
-    
-    private var orderModeCard: some View {
-        VStack(spacing: 0) {
-            // Segmented Switcher (Pickup vs Delivery)
-            HStack(spacing: 0) {
-                // Pickup
-                Button(action: {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                        selectedOrderType = 0
-                    }
-                    if let activeId = homeViewModel.selectedRestaurantId ?? homeViewModel.nearestRestaurant?.id {
-                        Task {
-                            await homeViewModel.selectStore(idString: String(activeId), orderType: 0)
-                        }
-                    } else {
-                        homeViewModel.selectedOrderType = 0
-                    }
-                }) {
-                    HStack(spacing: 7) {
-                        Image(systemName: "bag")
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundColor(selectedOrderType == 0 ? Color("Button_red") : Color("text_gary"))
-                        Text("Pickup")
-                            .font(.barlowSemiBold(size: 14.5))
-                            .foregroundColor(selectedOrderType == 0 ? Color("app_black") : Color("text_gary"))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 38)
-                    .background(
-                        Group {
-                            if selectedOrderType == 0 {
-                                Capsule()
-                                    .fill(Color.white)
-                                    .shadow(color: Color.black.opacity(0.06), radius: 3, x: 0, y: 1)
-                            } else {
-                                Color.clear
+                    }) {
+                        ZStack(alignment: .topTrailing) {
+                            Circle()
+                                .fill(Color("Button_red"))
+                                .frame(width: 38, height: 38)
+                                .overlay(
+                                    Image(systemName: "cart")
+                                        .font(.system(size: 15.5, weight: .semibold))
+                                        .foregroundColor(.white)
+                                )
+
+                            if cartManager.totalItemCount > 0 {
+                                Text("\(cartManager.totalItemCount)")
+                                    .font(.barlowBold(size: 10))
+                                    .foregroundColor(Color("Button_red"))
+                                    .frame(minWidth: 16, minHeight: 16)
+                                    .padding(.horizontal, 3)
+                                    .background(Circle().fill(Color.white))
+                                    .overlay(Circle().stroke(Color("Button_red"), lineWidth: 1.2))
+                                    .offset(x: 3, y: -3)
                             }
                         }
-                    )
+                    }
+                    .buttonStyle(PlainButtonStyle())
                 }
-                .buttonStyle(PlainButtonStyle())
-                
-                // Delivery
-                Button(action: {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                        selectedOrderType = 1
-                    }
-                    if let activeId = homeViewModel.selectedRestaurantId ?? homeViewModel.nearestRestaurant?.id {
-                        Task {
-                            await homeViewModel.selectStore(idString: String(activeId), orderType: 1)
-                        }
-                    } else {
-                        homeViewModel.selectedOrderType = 1
-                    }
-                }) {
-                    HStack(spacing: 7) {
-                        Image(systemName: "box.truck")
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundColor(selectedOrderType == 1 ? Color("Button_red") : Color("text_gary"))
-                        Text("Delivery")
-                            .font(.barlowSemiBold(size: 14.5))
-                            .foregroundColor(selectedOrderType == 1 ? Color("app_black") : Color("text_gary"))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 38)
-                    .background(
-                        Group {
-                            if selectedOrderType == 1 {
-                                Capsule()
-                                    .fill(Color.white)
-                                    .shadow(color: Color.black.opacity(0.06), radius: 3, x: 0, y: 1)
-                            } else {
-                                Color.clear
-                            }
-                        }
-                    )
-                }
-                .buttonStyle(PlainButtonStyle())
             }
-            .padding(3)
-            .background(
-                Capsule()
-                    .fill(Color(red: 0xF2 / 255.0, green: 0xEA / 255.0, blue: 0xDE / 255.0))
-            )
-            .padding(14)
-            
-            // Store & When Rows
-            VStack(spacing: 0) {
-                // Store Row
-                Button(action: {
-                    orderSetupInitialTab = selectedOrderType
-                    orderSetupAutoScrollToWhen = false
-                    showOrderSetup = true
-                }) {
-                    HStack(spacing: 14) {
-                        Image(systemName: "storefront")
-                            .font(.system(size: 17))
-                            .foregroundColor(Color("Button_red"))
-                            .frame(width: 24, height: 24)
-                        
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(selectedOrderType == 0 ? pickupOption : "Delivering from")
-                                .font(.barlowRegular(size: 12))
-                                .foregroundColor(Color("text_gary"))
-                            Text(displayedStoreName)
-                                .font(.barlowBold(size: 15))
-                                .foregroundColor(Color("app_black"))
-                        }
-                        
-                        Spacer()
-                        
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(Color("text_gary").opacity(0.7))
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                }
-                .buttonStyle(PlainButtonStyle())
-                
-                Divider()
-                    .background(Color(red: 0xEE / 255.0, green: 0xE8 / 255.0, blue: 0xDF / 255.0))
-                
-                // When Row
-                Button(action: {
-                    orderSetupInitialTab = selectedOrderType
-                    orderSetupAutoScrollToWhen = true
-                    showOrderSetup = true
-                }) {
-                    HStack(spacing: 14) {
-                        Image(systemName: "clock")
-                            .font(.system(size: 17))
-                            .foregroundColor(Color("Button_red"))
-                            .frame(width: 24, height: 24)
-                        
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("When")
-                                .font(.barlowRegular(size: 12))
-                                .foregroundColor(Color("text_gary"))
-                            Text(whenText)
-                                .font(.barlowBold(size: 15))
-                                .foregroundColor(Color("app_black"))
-                            Text(whenSubtitle)
-                                .font(.barlowMedium(size: 12))
-                                .foregroundColor(Color(red: 0x9E / 255.0, green: 0x66 / 255.0, blue: 0x22 / 255.0))
-                        }
-                        
-                        Spacer()
-                        
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(Color("text_gary").opacity(0.7))
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                }
-                .buttonStyle(PlainButtonStyle())
-            }
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 10)
+            .background(Color.white)
+
+            Divider()
+                .background(Color(red: 0xEA / 255.0, green: 0xE3 / 255.0, blue: 0xDA / 255.0))
         }
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color.white)
-                .shadow(color: Color.black.opacity(0.04), radius: 6, x: 0, y: 2)
-        )
     }
     
     // MARK: - MENU Title Section
